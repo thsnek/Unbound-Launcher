@@ -263,6 +263,7 @@ public class SettingsActivity extends FragmentActivity
             if (getActivity() != null && !TextUtils.isEmpty(getPreferenceScreen().getTitle())) {
                 getActivity().setTitle(getPreferenceScreen().getTitle());
             }
+            ui.groupPreferences();
         }
 
         private boolean isKeyInPreferenceGroup(String targetKey, PreferenceGroup parent) {
@@ -304,7 +305,6 @@ public class SettingsActivity extends FragmentActivity
             super.onViewCreated(view, savedInstanceState);
             setDivider(null);
             Chrome.updateTitle(requireActivity());
-            ui.groupPreferences();
             SettingsUi.decorate(getListView());
 
             // Overriding Text Direction in the Androidx preference library to support RTL
