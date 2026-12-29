@@ -43,7 +43,16 @@ class DrawerEasterEgg(private val container: ActivityAllAppsContainerView<*>) {
     private var homes = 0
     private var lastHome = 0L
     private var media: MediaPlayer? = null
-    private var surface: FrameSurface? = null
+    private var frames: DrawerFrames? = null
+    private val tick = object : Runnable {
+        override fun run() {
+            val player = media ?: return
+            try {
+                frames?.request(player.currentPosition)
+                if (active) container.postOnAnimation(this)
+            } catch (e: IllegalStateException) { fail("Playback interrupted",e) }
+        }
+    }
     private var focus: AudioFocusRequest? = null
     private val audio = container.context.getSystemService(AudioManager::class.java)
     private var toast: Toast? = null
@@ -182,7 +191,7 @@ class DrawerEasterEgg(private val container: ActivityAllAppsContainerView<*>) {
             val player = MediaPlayer()
             media = player
             player.setAudioAttributes(attrs)
-            container.resources.openRawResourceFd(R.raw.ub_clip).use {
+            container.resources.openRawResourceFd(R.raw.ub_track).use {
                 player.setDataSource(it.fileDescriptor,it.startOffset,it.length)
             }
             player.setOnErrorListener { p,what,extra ->
@@ -192,39 +201,40 @@ class DrawerEasterEgg(private val container: ActivityAllAppsContainerView<*>) {
             player.setOnCompletionListener { if (media === it) stop() }
             player.setOnPreparedListener { p ->
                 if (media !== p) return@setOnPreparedListener
-                try {
-                    val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-                        .setAudioAttributes(attrs).setWillPauseWhenDucked(true)
-                        .setOnAudioFocusChangeListener {
-                            if (it < 0 && media === p) stop()
-                        }.build()
-                    focus = request
-                    check(audio?.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
-                    p.start()
-                } catch (e: Exception) { fail("Cannot start playback",e) }
+                val decoder = DrawerFrames(container.resources,{ image ->
+                    if (media === p) {
+                        val first = frame == null
+                        frame = image
+                        paint.shader = shaders.getOrPut(image) {
+                            BitmapShader(image,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP)
+                        }
+                        for (icon in icons) icon.invalidate()
+                        if (first) {
+                            container.removeCallbacks(timeout)
+                            Log.i(TAG,"First frame ${image.width}x${image.height}, ${icons.size} icons")
+                            startAudio(p,attrs)
+                        }
+                    }
+                }, { fail("Video decode failed",it) })
+                frames = decoder
+                decoder.request(0)
             }
-            val sink = FrameSurface({ output ->
-                if (media === player) try {
-                    player.setSurface(output)
-                    player.prepareAsync()
-                } catch (e: Exception) { fail("Cannot prepare playback",e) }
-            }, { image ->
-                if (media === player) {
-                    if (frame == null) {
-                        container.removeCallbacks(timeout)
-                        Log.i(TAG,"First frame ${image.width}x${image.height}, ${icons.size} icons")
-                    }
-                    frame = image
-                    paint.shader = shaders.getOrPut(image) {
-                        BitmapShader(image,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP)
-                    }
-                    for (icon in icons) icon.invalidate()
-                }
-            }, { fail("Video output failed",it) })
-            surface = sink
-            // Native encoded dimensions of ub_clip. Display geometry is measured independently.
-            sink.start(480,360)
+            player.prepareAsync()
         } catch (e: Exception) { fail("Media unavailable",e) }
+    }
+
+    private fun startAudio(player: MediaPlayer, attrs: AudioAttributes) {
+        try {
+            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(attrs).setWillPauseWhenDucked(true)
+                .setOnAudioFocusChangeListener {
+                    if (it < 0 && media === player) stop()
+                }.build()
+            focus = request
+            check(audio?.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+            player.start()
+            container.postOnAnimation(tick)
+        } catch (e: Exception) { fail("Cannot start playback",e) }
     }
 
     private fun fail(reason: String, error: Exception? = null) {
@@ -249,8 +259,9 @@ class DrawerEasterEgg(private val container: ActivityAllAppsContainerView<*>) {
         player?.release()
         focus?.let { audio?.abandonAudioFocusRequest(it) }
         focus = null
-        surface?.close()
-        surface = null
+        container.removeCallbacks(tick)
+        frames?.close()
+        frames = null
         frame = null
         paint.shader = null
         shaders.clear()
