@@ -607,31 +607,6 @@ public class Launcher extends StatefulActivity<LauncherState>
                     RuleController.parseRules(this, R.xml.split_configuration));
         }
         TestEventEmitter.INSTANCE.get(this).sendEvent(TestEvent.LAUNCHER_ON_CREATE);
-        maybeHandleEasterEggIntent(getIntent());
-    }
-
-    private boolean mOpeningMovie;
-
-    private boolean maybeHandleEasterEggIntent(Intent intent) {
-        if (intent != null && intent.getBooleanExtra(
-                com.android.launcher3.allapps.DrawerEasterEgg.EXTRA_TRIGGER, false)) {
-            intent.removeExtra(com.android.launcher3.allapps.DrawerEasterEgg.EXTRA_TRIGGER);
-            if (!com.android.launcher3.allapps.DrawerEasterEgg.takeTrigger()
-                    || mAppsView == null || mAppsView.isEasterEggActive()) return true;
-            AbstractFloatingView.closeAllOpenViews(this);
-            mOpeningMovie = true;
-            mStateManager.goToState(ALL_APPS, false);
-            mOpeningMovie = false;
-            if (mAppsView != null) {
-                mAppsView.post(() -> {
-                    if (isInState(ALL_APPS)) {
-                        mAppsView.startEasterEgg();
-                    }
-                });
-            }
-            return true;
-        }
-        return false;
     }
 
     protected ModelCallbacks createModelCallbacks() {
@@ -677,9 +652,6 @@ public class Launcher extends StatefulActivity<LauncherState>
      */
     @NonNull
     protected LauncherBackCallback getLauncherBackCallback() {
-        if (mAppsView != null && mAppsView.isEasterEggActive()) {
-            return () -> mAppsView.stopEasterEgg();
-        }
         // #1 auto cancel action mode handler
         if (isInAutoCancelActionMode()) {
             return this::finishAutoCancelActionMode;
@@ -1126,9 +1098,6 @@ public class Launcher extends StatefulActivity<LauncherState>
 
     @Override
     protected void onStop() {
-        if (mAppsView != null && mAppsView.isEasterEggActive()) {
-            mAppsView.stopEasterEgg();
-        }
         super.onStop();
         if (mDeferOverlayCallbacks) {
             checkIfOverlayStillDeferred();
@@ -1255,9 +1224,6 @@ public class Launcher extends StatefulActivity<LauncherState>
 
     @Override
     public void onStateSetStart(LauncherState state) {
-        if (state != ALL_APPS && mAppsView != null && mAppsView.isEasterEggActive()) {
-            mAppsView.stopEasterEgg();
-        }
         super.onStateSetStart(state);
         if (mDeferOverlayCallbacks) {
             scheduleDeferredCheck();
@@ -1330,7 +1296,6 @@ public class Launcher extends StatefulActivity<LauncherState>
             getAllAppsExitEvent().ifPresent(getStatsLogManager().logger()::log);
             mAllAppsSessionLogId = null;
         } else if (ALL_APPS.equals(state)
-                && !mOpeningMovie && !getAppsView().isEasterEggActive()
                 && mSharedPrefs.getBoolean("ub_search", true)
                 && mSharedPrefs.getBoolean(KEY_DRAWER_OPEN_KEYBOARD, false)) {
             getAppsView().getSearchUiManager().focusSearchField();
@@ -1725,18 +1690,8 @@ public class Launcher extends StatefulActivity<LauncherState>
         // Check this condition before handling isActionMain, as this will get reset.
         boolean shouldMoveToDefaultScreen = alreadyOnHome && isInState(NORMAL)
                 && AbstractFloatingView.getTopOpenView(this) == null;
-        if (maybeHandleEasterEggIntent(intent)) {
-            TraceHelper.INSTANCE.endSection();
-            return;
-        }
 
         boolean isActionMain = Intent.ACTION_MAIN.equals(intent.getAction());
-        if (isActionMain && intent.hasCategory(Intent.CATEGORY_HOME)
-                && mAppsView != null && mAppsView.isEasterEggActive()
-                && mAppsView.onHomeActionDuringEasterEgg()) {
-            TraceHelper.INSTANCE.endSection();
-            return;
-        }
         boolean internalStateHandled = ACTIVITY_TRACKER.handleNewIntent(this);
 
         if (isActionMain) {
@@ -1885,9 +1840,6 @@ public class Launcher extends StatefulActivity<LauncherState>
 
     @Override
     public void onDestroy() {
-        if (mAppsView != null && mAppsView.isEasterEggActive()) {
-            mAppsView.stopEasterEgg();
-        }
         super.onDestroy();
         ACTIVITY_TRACKER.onContextDestroyed(this);
 
@@ -2193,8 +2145,6 @@ public class Launcher extends StatefulActivity<LauncherState>
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
-        if (com.android.launcher3.allapps.DrawerEasterEgg.guard(ev)) return true;
-        if (mAppsView != null && mAppsView.isEasterEggActive()) mAppsView.onDrawerMovieTouch(ev);
         switch (ev.getAction()) {
             case MotionEvent.ACTION_DOWN:
                 mTouchInProgress = true;
@@ -2240,9 +2190,6 @@ public class Launcher extends StatefulActivity<LauncherState>
 
     @Override
     public RunnableList startActivitySafely(View v, Intent intent, ItemInfo item) {
-        if (mAppsView != null && mAppsView.isEasterEggActive()) {
-            mAppsView.stopEasterEgg();
-        }
         if (!hasBeenResumed()) {
             RunnableList result = new RunnableList();
             // Workaround an issue where the WM launch animation is clobbered when finishing the

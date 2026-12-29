@@ -306,7 +306,6 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
     private Runnable mPendingGestureSearchFocus;
 
     public void openGestureSearch() {
-        stopEasterEgg();
         MAIN_EXECUTOR.getHandler().removeCallbacks(mResetSearchRunnable);
         if (mPendingGestureSearchFocus != null) {
             mSearchContainer.removeCallbacks(mPendingGestureSearchFocus);
@@ -406,49 +405,9 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
         mActivityContext.addOnDeviceProfileChangeListener(this);
     }
 
-    private DrawerEasterEgg mEasterEgg;
-
-    public boolean startEasterEgg() {
-        if (mEasterEgg == null) {
-            mEasterEgg = new DrawerEasterEgg(this);
-        }
-        return mEasterEgg.start();
-    }
-
-    public void onDrawerMovieTouch(MotionEvent event) {
-        if (mEasterEgg != null) mEasterEgg.onTouch(event);
-    }
-
-    public void stopEasterEgg() {
-        if (mEasterEgg != null && mEasterEgg.isActive()) {
-            mEasterEgg.stop();
-        }
-    }
-
-    public boolean isEasterEggActive() {
-        return mEasterEgg != null && mEasterEgg.isActive();
-    }
-
-    public boolean onHomeActionDuringEasterEgg() {
-        return mEasterEgg != null && mEasterEgg.onHomeAction();
-    }
-
-    @Override
-    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
-        super.onSizeChanged(w, h, oldw, oldh);
-        if (isEasterEggActive()) {
-            post(() -> {
-                if (mEasterEgg != null) {
-                    mEasterEgg.onConfigurationOrSizeChanged();
-                }
-            });
-        }
-    }
-
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
-        stopEasterEgg();
         mActivityContext.removeOnDeviceProfileChangeListener(this);
     }
 
@@ -471,9 +430,6 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
      * Sets results list for search
      */
     public void setSearchResults(ArrayList<AdapterItem> results) {
-        if (results != null && isEasterEggActive()) {
-            stopEasterEgg();
-        }
         getMainAdapterProvider().clearHighlightedItem();
         if (getSearchResultList().setSearchResults(results)) {
             getSearchRecyclerView().onSearchResultsChanged();
@@ -584,7 +540,6 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
      * @param exitSearch Whether to force exit the search state and return to A-Z apps list.
      */
     public void reset(boolean animate, boolean exitSearch) {
-        stopEasterEgg();
         // Scroll Main and Work RV to top. Search RV is done in `resetSearch`.
         for (int i = 0; i < mAH.size(); i++) {
             if (i != SEARCH && mAH.get(i).mRecyclerView != null) {
@@ -1132,13 +1087,6 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
         if (mNavBarScrimPaint.getColor() != navBarScrimColor) {
             mNavBarScrimPaint.setColor(navBarScrimColor);
             invalidate();
-        }
-        if (isEasterEggActive()) {
-            post(() -> {
-                if (mEasterEgg != null) {
-                    mEasterEgg.onConfigurationOrSizeChanged();
-                }
-            });
         }
     }
 

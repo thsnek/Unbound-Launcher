@@ -168,18 +168,12 @@ public class AppsSearchContainerLayout extends ExtendedEditText
 
     @Override
     public void focusSearchField() {
-        if (mAppsView != null && mAppsView.isEasterEggActive()) {
-            mAppsView.stopEasterEgg();
-        }
         mSearchBarController.focusSearchField();
     }
 
     @Override
     protected void onFocusChanged(boolean focused, int direction, Rect previouslyFocusedRect) {
         super.onFocusChanged(focused, direction, previouslyFocusedRect);
-        if (focused && mAppsView != null && mAppsView.isEasterEggActive()) {
-            mAppsView.stopEasterEgg();
-        }
     }
 
     @Override

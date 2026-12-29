@@ -229,6 +229,11 @@
         <activity android:name=".settings.IconPicker" android:exported="false" android:theme="@style/HomeSettings.Theme" />
         <activity android:name=".settings.IconEditor" android:exported="false" android:theme="@style/HomeSettings.Theme" />
         <activity android:name=".settings.About" android:exported="false" android:theme="@style/HomeSettings.Theme" />
+        <activity
+            android:name=".settings.EasterEgg"
+            android:exported="false"
+            android:theme="@style/Unbound.EasterEgg"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
         <service android:name=".Gestures" android:label="@string/ub_service" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/ub_access" />
