@@ -54,15 +54,6 @@ class ThemedIconDrawable(constantState: ThemedConstantState) :
         val alpha = if (mIsDisabled) (mDisabledAlpha * FULLY_OPAQUE).toInt() else FULLY_OPAQUE
         mBgPaint.alpha = alpha
         monoPaint.alpha = alpha
-        if (mEasterEggLevel >= 0) {
-            mBgPaint.setColorFilter(
-                BlendModeColorFilter(mapEasterEggColor(colorBg, mEasterEggLevel), SRC_IN)
-            )
-            monoPaint.setColorFilter(
-                BlendModeColorFilter(mapEasterEggColor(colorFg, mEasterEggLevel), SRC_IN)
-            )
-            return
-        }
         mBgPaint.setColorFilter(
             if (mIsDisabled) BlendModeColorFilter(getDisabledColor(colorBg), SRC_IN) else bgFilter
         )

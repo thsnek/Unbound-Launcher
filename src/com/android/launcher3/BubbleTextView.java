@@ -349,20 +349,23 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
     }
 
     private boolean mEasterEggActive = false;
-    private int mEasterEggLevel = -1;
+    @Nullable private FastBitmapDrawable.EasterEggDrawer mEasterEggDrawer = null;
 
-    public void applyEasterEggBrightness(int level) {
+    public void setEasterEggDrawer(@Nullable FastBitmapDrawable.EasterEggDrawer drawer) {
+        if (drawer == null) {
+            clearEasterEggEffect();
+            return;
+        }
         if (!mEasterEggActive) {
             mEasterEggActive = true;
             mForceHideDot = true;
             setTextVisibility(false);
         }
-        if (mEasterEggLevel != level) {
-            mEasterEggLevel = level;
-            if (mIcon != null) {
-                mIcon.setEasterEggBrightness(level);
-            }
+        mEasterEggDrawer = drawer;
+        if (mIcon != null) {
+            mIcon.setEasterEggDrawer(drawer);
         }
+        invalidate();
     }
 
     public void clearEasterEggEffect() {
@@ -370,11 +373,11 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
             return;
         }
         mEasterEggActive = false;
-        mEasterEggLevel = -1;
+        mEasterEggDrawer = null;
         mForceHideDot = false;
         setTextVisibility(true);
         if (mIcon != null) {
-            mIcon.clearEasterEggBrightness();
+            mIcon.setEasterEggDrawer(null);
         }
         invalidate();
     }
@@ -1337,8 +1340,8 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
         }
         mIcon = icon;
         if (mIcon != null) {
-            if (mEasterEggActive && mEasterEggLevel >= 0) {
-                mIcon.setEasterEggBrightness(mEasterEggLevel);
+            if (mEasterEggActive && mEasterEggDrawer != null) {
+                mIcon.setEasterEggDrawer(mEasterEggDrawer);
             }
             mIcon.setVisible(getWindowVisibility() == VISIBLE && isShown(), false);
         }
