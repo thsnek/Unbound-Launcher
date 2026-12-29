@@ -1,0 +1,100 @@
+name: Release Unbound Core
+
+on:
+  push:
+    tags:
+      - 'core-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install Build Tools 35.0.0 and Platform 35
+        run: |
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" "build-tools;35.0.0" "platforms;android-35"
+
+      - name: Decode signing keystore
+        env:
+          UNBOUND_CORE_KEYSTORE_B64: ${{ secrets.UNBOUND_CORE_KEYSTORE_B64 }}
+        run: |
+          printf '%s' "$UNBOUND_CORE_KEYSTORE_B64" | base64 -d > "${RUNNER_TEMP}/unbound-core.jks"
+
+      - name: Test and build signed release APK
+        env:
+          UNBOUND_CORE_KEYSTORE: ${{ runner.temp }}/unbound-core.jks
+          UNBOUND_CORE_KEY_ALIAS: ${{ secrets.UNBOUND_CORE_KEY_ALIAS }}
+          UNBOUND_CORE_STORE_PASSWORD: ${{ secrets.UNBOUND_CORE_STORE_PASSWORD }}
+          UNBOUND_CORE_KEY_PASSWORD: ${{ secrets.UNBOUND_CORE_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleRelease --no-daemon
+
+      - name: Verify and package APK
+        id: pkg
+        run: |
+          VERSION_NAME=$(sed -nE "s/.*versionName '([^']+)'.*/\1/p" build.gradle | head -n 1)
+          VERSION_CODE=$(sed -nE "s/.*versionCode ([0-9]+).*/\1/p" build.gradle | head -n 1)
+          APK_NAME="Unbound-Core-${VERSION_NAME}-${VERSION_CODE}.apk"
+          cp build/outputs/apk/release/UnboundCore-release.apk "${RUNNER_TEMP}/${APK_NAME}"
+          "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --verbose --print-certs "${RUNNER_TEMP}/${APK_NAME}"
+          APK_SHA=$(sha256sum "${RUNNER_TEMP}/${APK_NAME}" | awk '{print $1}')
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_path=${RUNNER_TEMP}/${APK_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_sha=${APK_SHA}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          APK_NAME: ${{ steps.pkg.outputs.apk_name }}
+          APK_PATH: ${{ steps.pkg.outputs.apk_path }}
+          APK_SHA: ${{ steps.pkg.outputs.apk_sha }}
+          VERSION_NAME: ${{ steps.pkg.outputs.version_name }}
+          VERSION_CODE: ${{ steps.pkg.outputs.version_code }}
+        run: |
+          NOTES=$(cat <<EOF
+          Standalone, minimal edition of Unbound based directly on upstream LineageOS 22.2 Trebuchet (\`893f247c\`).
+
+          ### Highlights
+          - **Package ID:** \`app.unbound.core\` (coexists side by side with regular Unbound \`app.unbound.launcher\`)
+          - **Version:** \`${VERSION_NAME}\` (\`versionCode ${VERSION_CODE}\`)
+          - **Upstream base:** LineageOS 22.2 / Android 15 (supports Android 12+)
+          - Unified Material 3 dynamic theme colors across Settings, About, Licenses, and Hidden & Protected apps
+          - Fast app-drawer search and in-memory icon caching
+          - Native Material About page with independent Core updater (\`core-v*\`)
+
+          ### Verification
+          - **APK:** \`${APK_NAME}\`
+          - **SHA-256:** \`${APK_SHA}\`
+          - **Signing Cert SHA-256:** \`EB:6A:EC:CC:23:9C:51:00:A2:C4:48:2D:46:26:56:86:C2:3A:FC:F0:B7:DC:AF:2B:D4:FB:57:A2:DD:96:71:AD\`
+          EOF
+          )
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_PATH" --clobber
+            gh release edit "$TAG" --title "Unbound Core ${VERSION_NAME}" --notes "$NOTES" --latest=false
+          else
+            gh release create "$TAG" "$APK_PATH" \
+              --title "Unbound Core ${VERSION_NAME}" \
+              --notes "$NOTES" \
+              --latest=false
+          fi
+
+      - name: Clean up keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/unbound-core.jks"
