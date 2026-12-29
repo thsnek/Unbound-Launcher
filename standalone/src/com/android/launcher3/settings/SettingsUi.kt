@@ -33,7 +33,11 @@ class SettingsUi(private val fragment: PreferenceFragmentCompat) {
     private fun changed() = Custom.changed(a)
     private fun save(key: String, value: String) {
         prefs.edit().putString(key,value).apply()
-        if (key !in gestures) changed()
+        when (key) {
+            in gestures -> Unit
+            "ub_pack", "ub_shape" -> Custom.iconsChanged(a)
+            else -> changed()
+        }
         fragment.findPreference<Preference>(key)?.let { summary(it) }
         if (key == "ub_mode") a.recreate()
     }
@@ -43,7 +47,9 @@ class SettingsUi(private val fragment: PreferenceFragmentCompat) {
         val limits = mapOf("ub_home_icon" to 65..115, "ub_drawer_icon" to 65..115,
             "ub_home_text" to 75..120, "ub_drawer_text" to 75..120,
             "ub_padding" to 0..28, "ub_visible_rows" to 4..10, "ub_columns" to 3..8, "ub_alpha" to 0..100)
-        private val sections = mapOf("ub_home" to R.drawable.ub_home,"ub_drawer" to R.drawable.ub_drawer,
+        private val sections = mapOf(
+            "ub_default_launcher" to R.drawable.ub_home,
+            "ub_home" to R.drawable.ub_home,"ub_drawer" to R.drawable.ub_drawer,
             "ub_appearance" to R.drawable.ub_appearance,"ub_gestures" to R.drawable.ub_gestures,
             "ub_backup" to R.drawable.ub_backup,"ub_about" to R.drawable.ub_about)
         @JvmStatic fun insets(activity: Activity, root: View) {
@@ -139,6 +145,7 @@ class SettingsUi(private val fragment: PreferenceFragmentCompat) {
         val k = p.key
         sections[k]?.let { p.setIcon(it) }
         when (k) {
+            "ub_default_launcher" -> p.summary = "Make Unbound your Home app"
             "ub_appearance" -> p.summary = "Theme, icon packs, labels and notification dots"
             "ub_home" -> p.summary = "Grid, spacing, dock and layout lock"
             "ub_drawer" -> p.summary = "Rows, search, opacity and hidden apps"
@@ -150,7 +157,7 @@ class SettingsUi(private val fragment: PreferenceFragmentCompat) {
             if (k == "pref_drawer_open_keyboard") p.isEnabled = prefs.getBoolean("ub_search",true)
             p.setOnPreferenceChangeListener { _, value ->
                 if (k == "ub_search") fragment.findPreference<Preference>("pref_drawer_open_keyboard")?.isEnabled = value == true
-                if (k in setOf("ub_search","ub_dock","themed_icons","pref_desktop_show_labels",
+                if (k in setOf("ub_dock","themed_icons","pref_desktop_show_labels",
                     "pref_drawer_show_labels","pref_allapps_themed_icons")) changed()
                 true
             }
@@ -160,6 +167,9 @@ class SettingsUi(private val fragment: PreferenceFragmentCompat) {
         summary(p)
         p.setOnPreferenceClickListener {
             when(k) {
+                "ub_default_launcher" -> DefaultLauncherHelper.requestDefaultLauncher(
+                    fragment, DefaultLauncherHelper.REQ_DEFAULT_LAUNCHER
+                )
                 "ub_about" -> a.startActivity(Intent(a,About::class.java))
                 "ub_mode" -> options(p, listOf("System","Light","Dark"))
                 "ub_shape" -> options(p,listOf("System","Circle","Rounded square","Square"))
@@ -175,6 +185,19 @@ class SettingsUi(private val fragment: PreferenceFragmentCompat) {
             }
             true
         }
+    }
+
+    fun onDefaultLauncherResult() {
+        syncDefaultLauncherPreference()
+        if (DefaultLauncherHelper.isDefaultLauncher(a)) {
+            DefaultLauncherHelper.openHome(a)
+            a.finish()
+        }
+    }
+
+    fun syncDefaultLauncherPreference() {
+        val pref = fragment.findPreference<Preference>("ub_default_launcher") ?: return
+        pref.isVisible = !DefaultLauncherHelper.isDefaultLauncher(a)
     }
     private fun pick(intent: Intent, code: Int) {
         try { fragment.startActivityForResult(intent.addCategory(Intent.CATEGORY_OPENABLE),code) }
@@ -282,13 +305,13 @@ class SettingsUi(private val fragment: PreferenceFragmentCompat) {
         }
         dialog(label).setView(input).setPositiveButton("Save label") { _,_ ->
             prefs.edit().putString(k,input.text.toString().trim().ifBlank { null }).apply()
-            changed()
+            Custom.itemChanged(a, component)
         }.setNeutralButton("Choose image") { _,_ ->
             prefs.edit().putString("pending_icon",component).apply()
             pick(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*"),41)
         }.setNegativeButton("Reset") { _,_ ->
             prefs.edit().remove(k).remove(image).apply()
-            changed()
+            Custom.itemChanged(a, component)
         }.show()
     }
     private fun packs(p: Preference) {
@@ -319,7 +342,7 @@ class SettingsUi(private val fragment: PreferenceFragmentCompat) {
                     val name = "icon-${java.util.UUID.randomUUID()}.png"
                     File(c.filesDir,name).outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it)) }
                     Custom.prefs(c).edit().putString("ub_image_$component",name).apply()
-                    Custom.changed(c)
+                    Custom.itemChanged(c, component)
                 }.isSuccess
                 Executors.MAIN_EXECUTOR.execute { if (fragment.isAdded) message(if (ok) "Icon saved" else "Could not read image") }
             }

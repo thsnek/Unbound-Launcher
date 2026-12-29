@@ -348,10 +348,42 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
         mSkipUserBadge = skipUserBadge;
     }
 
+    private boolean mEasterEggActive = false;
+    private int mEasterEggLevel = -1;
+
+    public void applyEasterEggBrightness(int level) {
+        if (!mEasterEggActive) {
+            mEasterEggActive = true;
+            mForceHideDot = true;
+            setTextVisibility(false);
+        }
+        if (mEasterEggLevel != level) {
+            mEasterEggLevel = level;
+            if (mIcon != null) {
+                mIcon.setEasterEggBrightness(level);
+            }
+        }
+    }
+
+    public void clearEasterEggEffect() {
+        if (!mEasterEggActive) {
+            return;
+        }
+        mEasterEggActive = false;
+        mEasterEggLevel = -1;
+        mForceHideDot = false;
+        setTextVisibility(true);
+        if (mIcon != null) {
+            mIcon.clearEasterEggBrightness();
+        }
+        invalidate();
+    }
+
     /**
      * Resets the view so it can be recycled.
      */
     public void reset() {
+        clearEasterEggEffect();
         mDotInfo = null;
         mDotParams.dotColor = Color.TRANSPARENT;
         mDotParams.appColor = Color.TRANSPARENT;
@@ -493,6 +525,18 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
     @VisibleForTesting
     @UiThread
     public void applyIconAndLabel(ItemInfoWithIcon info) {
+        if (info.usingLowResIcon() && info.getTargetComponent() != null && info.user != null) {
+            com.android.launcher3.icons.cache.BaseIconCache.CacheEntry cached =
+                    LauncherAppState.getInstance(getContext()).getIconCache()
+                            .peekInMemoryEntry(info.getTargetComponent(), info.user);
+            if (cached != null && !cached.bitmap.isNullOrLowRes()) {
+                info.bitmap = cached.bitmap;
+                if (TextUtils.isEmpty(info.title) && !TextUtils.isEmpty(cached.title)) {
+                    info.title = Utilities.trim(cached.title);
+                    info.contentDescription = cached.contentDescription;
+                }
+            }
+        }
         int flags = shouldUseTheme() ? FLAG_THEMED : 0;
         // Remove badge on icons smaller than 48dp.
         if (mHideBadge || mDisplay == DISPLAY_SEARCH_RESULT_SMALL) {
@@ -1293,6 +1337,9 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
         }
         mIcon = icon;
         if (mIcon != null) {
+            if (mEasterEggActive && mEasterEggLevel >= 0) {
+                mIcon.setEasterEggBrightness(mEasterEggLevel);
+            }
             mIcon.setVisible(getWindowVisibility() == VISIBLE && isShown(), false);
         }
     }

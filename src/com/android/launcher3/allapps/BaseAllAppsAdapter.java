@@ -139,7 +139,14 @@ public abstract class BaseAllAppsAdapter<T extends Context & ActivityContext> ex
          * Returns true if the items represent the same object
          */
         public boolean isSameAs(AdapterItem other) {
-            return (other.viewType == viewType) && (other.getClass() == getClass());
+            if (other.viewType != viewType || other.getClass() != getClass()) {
+                return false;
+            }
+            if (viewType == VIEW_TYPE_ICON && itemInfo != null && other.itemInfo != null) {
+                return java.util.Objects.equals(itemInfo.componentName, other.itemInfo.componentName)
+                        && java.util.Objects.equals(itemInfo.user, other.itemInfo.user);
+            }
+            return true;
         }
 
         /**
@@ -147,7 +154,15 @@ public abstract class BaseAllAppsAdapter<T extends Context & ActivityContext> ex
          * as well. Returning true will prevent redrawing of thee item.
          */
         public boolean isContentSame(AdapterItem other) {
-            return itemInfo == null && other.itemInfo == null;
+            if (itemInfo == null && other.itemInfo == null) {
+                return true;
+            }
+            if (itemInfo == null || other.itemInfo == null) {
+                return false;
+            }
+            return java.util.Objects.equals(itemInfo.title, other.itemInfo.title)
+                    && itemInfo.bitmap == other.itemInfo.bitmap
+                    && itemInfo.runtimeStatusFlags == other.itemInfo.runtimeStatusFlags;
         }
 
         @Nullable
@@ -258,6 +273,13 @@ public abstract class BaseAllAppsAdapter<T extends Context & ActivityContext> ex
         }
     }
 
+    @Nullable
+    protected DrawerEasterEgg mEasterEgg;
+
+    public void setEasterEgg(@Nullable DrawerEasterEgg controller) {
+        mEasterEgg = controller;
+    }
+
     @Override
     public void onBindViewHolder(ViewHolder holder, int position) {
         holder.itemView.setVisibility(View.VISIBLE);
@@ -268,6 +290,12 @@ public abstract class BaseAllAppsAdapter<T extends Context & ActivityContext> ex
                 icon.reset();
                 icon.applyFromApplicationInfo(adapterItem.itemInfo);
                 icon.setOnFocusChangeListener(mIconFocusListener);
+                if (mEasterEgg != null && mEasterEgg.isActive()) {
+                    mEasterEgg.bindView(icon);
+                }
+                if (mApps.hasSearchResults() && position == 0 && mAdapterProvider != null) {
+                    mAdapterProvider.onBindView(holder, position);
+                }
                 PrivateProfileManager privateProfileManager = mApps.getPrivateProfileManager();
                 if (privateProfileManager != null) {
                     // Set the alpha of the private space icon to 0 upon expanding the header so the

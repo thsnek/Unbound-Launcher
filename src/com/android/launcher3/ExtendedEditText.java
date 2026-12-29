@@ -91,7 +91,10 @@ public class ExtendedEditText extends EditText {
      * @return true if the keyboard is shown correctly and focus is given to this view.
      */
     public boolean showKeyboard() {
-        return requestFocus() && showSoftInputInternal();
+        if (!requestFocus()) {
+            return false;
+        }
+        return showSoftInputInternal();
     }
 
     /**
@@ -124,6 +127,13 @@ public class ExtendedEditText extends EditText {
             result = imm.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
         } else {
             Log.w(TAG, "Failed to retrieve InputMethodManager from the system.");
+        }
+        if (!result && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            android.view.WindowInsetsController controller = getWindowInsetsController();
+            if (controller != null) {
+                controller.show(android.view.WindowInsets.Type.ime());
+                result = true;
+            }
         }
         return result;
     }

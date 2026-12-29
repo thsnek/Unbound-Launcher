@@ -341,7 +341,11 @@ public class IconProvider {
             IntentFilter packageFilter = new IntentFilter(ACTION_OVERLAY_CHANGED);
             packageFilter.addDataScheme("package");
             packageFilter.addDataSchemeSpecificPart("android", PatternMatcher.PATTERN_LITERAL);
-            mContext.registerReceiver(this, packageFilter, null, handler);
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                mContext.registerReceiver(this, packageFilter, null, handler, Context.RECEIVER_EXPORTED);
+            } else {
+                mContext.registerReceiver(this, packageFilter, null, handler);
+            }
 
             if (mCalendar != null || mClock != null) {
                 final IntentFilter filter = new IntentFilter(ACTION_TIMEZONE_CHANGED);
@@ -349,7 +353,11 @@ public class IconProvider {
                     filter.addAction(Intent.ACTION_TIME_CHANGED);
                     filter.addAction(ACTION_DATE_CHANGED);
                 }
-                mContext.registerReceiver(this, filter, null, handler);
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    mContext.registerReceiver(this, filter, null, handler, Context.RECEIVER_EXPORTED);
+                } else {
+                    mContext.registerReceiver(this, filter, null, handler);
+                }
             }
         }
 

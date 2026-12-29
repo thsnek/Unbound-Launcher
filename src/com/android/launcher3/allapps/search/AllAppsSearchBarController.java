@@ -97,7 +97,7 @@ public class AllAppsSearchBarController
     @Override
     public void afterTextChanged(final Editable s) {
         mQuery = s.toString();
-        if (mQuery.isEmpty()) {
+        if (com.android.launcher3.TitleMatch.normalize(mQuery).isEmpty()) {
             mSearchAlgorithm.cancel(true);
             mCallback.clearSearchResult();
         } else {
@@ -107,7 +107,10 @@ public class AllAppsSearchBarController
     }
 
     public void refreshSearchResult() {
-        if (TextUtils.isEmpty(mQuery)) {
+        if (mInput != null && mInput.getText() != null) {
+            mQuery = mInput.getText().toString();
+        }
+        if (TextUtils.isEmpty(mQuery) || com.android.launcher3.TitleMatch.normalize(mQuery).isEmpty()) {
             return;
         }
         // If play store continues auto updating an app, we want to show partial result.
@@ -147,11 +150,14 @@ public class AllAppsSearchBarController
      * Resets the search bar state.
      */
     public void reset() {
+        if (mSearchAlgorithm != null) {
+            mSearchAlgorithm.cancel(true);
+        }
+        mQuery = null;
         mCallback.clearSearchResult();
         mInput.reset();
         mInput.clearFocus();
         mInput.hideKeyboard();
-        mQuery = null;
     }
 
     /**

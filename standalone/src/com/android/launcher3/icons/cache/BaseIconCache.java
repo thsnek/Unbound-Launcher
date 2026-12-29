@@ -81,7 +81,8 @@ public abstract class BaseIconCache {
     private static final String TAG = "BaseIconCache";
     private static final boolean DEBUG = false;
 
-    private static final int INITIAL_ICON_CACHE_CAPACITY = 50;
+    private static final int INITIAL_ICON_CACHE_CAPACITY = 64;
+    private static final int MAX_PRELOAD_MEM_CACHE_SIZE = 256;
     // A format string which returns the original string as is.
     private static final String IDENTITY_FORMAT_STRING = "%1$s";
 
@@ -147,6 +148,7 @@ public abstract class BaseIconCache {
     public final Handler workerHandler;
 
     protected int mIconDpi;
+    private int mIconPixelSize;
 
     @NonNull
     protected IconDB mIconDb;
@@ -183,7 +185,7 @@ public abstract class BaseIconCache {
         workerHandler = new Handler(mBgLooper);
 
         if (inMemoryCache) {
-            mCache = new HashMap<>(INITIAL_ICON_CACHE_CAPACITY);
+            mCache = new java.util.concurrent.ConcurrentHashMap<>(INITIAL_ICON_CACHE_CAPACITY);
         } else {
             // Use a dummy cache
             mCache = new AbstractMap<>() {
@@ -201,6 +203,7 @@ public abstract class BaseIconCache {
 
         updateSystemState();
         mIconDpi = iconDpi;
+        mIconPixelSize = iconPixelSize;
         mIconDb = new IconDB(context, dbFileName, iconPixelSize);
     }
 
@@ -222,12 +225,33 @@ public abstract class BaseIconCache {
     public abstract BaseIconFactory getIconFactory();
 
     public void updateIconParams(final int iconDpi, final int iconPixelSize) {
-        workerHandler.post(() -> updateIconParamsBg(iconDpi, iconPixelSize));
+        workerHandler.post(() -> updateIconParamsBg(iconDpi, iconPixelSize, false));
     }
 
-    private synchronized void updateIconParamsBg(final int iconDpi, final int iconPixelSize) {
+    public void invalidateIconCache(final int iconDpi, final int iconPixelSize) {
+        workerHandler.post(() -> updateIconParamsBg(iconDpi, iconPixelSize, true));
+    }
+
+    @Nullable
+    public CacheEntry peekInMemoryEntry(@NonNull ComponentName componentName,
+            @NonNull UserHandle user) {
+        return mCache.get(new ComponentKey(componentName, user));
+    }
+
+    protected void putInMemoryEntryLocked(@NonNull ComponentKey key, @NonNull CacheEntry entry) {
+        if (!entry.bitmap.isNullOrLowRes()) {
+            mCache.put(key, entry);
+        }
+    }
+
+    private synchronized void updateIconParamsBg(final int iconDpi, final int iconPixelSize,
+            final boolean forceReset) {
+        if (!forceReset && mIconDpi == iconDpi && mIconPixelSize == iconPixelSize) {
+            return;
+        }
         try {
             mIconDpi = iconDpi;
+            mIconPixelSize = iconPixelSize;
             mDefaultIcon = null;
             mUserFlagOpMap.clear();
             mIconDb.clear();
@@ -352,8 +376,8 @@ public abstract class BaseIconCache {
             entryTitle = componentName.getPackageName();
         }
 
-        // Only add an entry in memory, if there was already something previously
-        if (mCache.get(key) != null) {
+        // Populate or refresh the in-memory entry up to a bounded cap so valid icons stay hot.
+        if (mCache.get(key) != null || mCache.size() < MAX_PRELOAD_MEM_CACHE_SIZE) {
             CacheEntry entry = new CacheEntry();
             entry.bitmap = bitmapInfo;
             entry.title = entryTitle;

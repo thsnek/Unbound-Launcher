@@ -199,6 +199,10 @@ public class SettingsActivity extends FragmentActivity
         @Override
         public void onActivityResult(int requestCode, int resultCode, Intent data) {
             super.onActivityResult(requestCode, resultCode, data);
+            if (requestCode == DefaultLauncherHelper.REQ_DEFAULT_LAUNCHER) {
+                ui.onDefaultLauncherResult();
+                return;
+            }
             if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
                 ui.result(requestCode, data.getData());
             }
@@ -387,6 +391,9 @@ public class SettingsActivity extends FragmentActivity
                 case KEY_SUGGESTIONS:
                     return preference.getIntent() != null && preference.getIntent().resolveActivity(
                             requireContext().getPackageManager()) != null;
+
+                case "ub_default_launcher":
+                    return !DefaultLauncherHelper.isDefaultLauncher(requireContext());
             }
             return true;
         }
@@ -394,6 +401,7 @@ public class SettingsActivity extends FragmentActivity
         @Override
         public void onResume() {
             super.onResume();
+            ui.syncDefaultLauncherPreference();
 
             if (isAdded() && !mPreferenceHighlighted) {
                 PreferenceHighlighter highlighter = createHighlighter();

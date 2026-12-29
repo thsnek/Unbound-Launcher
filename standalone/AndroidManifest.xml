@@ -205,6 +205,20 @@
                 android:value="${applicationId}.grid_control" />
         </activity>
 
+        <activity
+            android:name=".settings.LauncherEntryActivity"
+            android:label="@string/derived_app_name"
+            android:icon="@mipmap/unbound"
+            android:theme="@style/HomeSettings.Theme"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:enabled="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
         <receiver android:name=".settings.UpdateCleanup" android:exported="false">
             <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
         </receiver>

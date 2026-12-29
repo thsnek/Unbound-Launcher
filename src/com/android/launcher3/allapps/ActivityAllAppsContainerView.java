@@ -297,16 +297,72 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
         }
     }
 
+    private final Runnable mResetSearchRunnable = () -> {
+        if (mSearchUiManager != null) {
+            mSearchUiManager.resetSearch();
+        }
+    };
+
+    private Runnable mPendingGestureSearchFocus;
+
     public void openGestureSearch() {
+        stopEasterEgg();
+        MAIN_EXECUTOR.getHandler().removeCallbacks(mResetSearchRunnable);
+        if (mPendingGestureSearchFocus != null) {
+            mSearchContainer.removeCallbacks(mPendingGestureSearchFocus);
+            mPendingGestureSearchFocus = null;
+        }
         mSearchContainer.setVisibility(VISIBLE);
-        mSearchContainer.post(() -> {
-            if (isShown()) mSearchUiManager.focusSearchField();
-        });
+        Runnable focusTask = new Runnable() {
+            int attempts = 0;
+
+            @Override
+            public void run() {
+                if (!isShown() || mSearchContainer.getVisibility() != VISIBLE) {
+                    if (attempts++ < 4) {
+                        mSearchContainer.postDelayed(this, 40);
+                    }
+                    return;
+                }
+                mSearchUiManager.focusSearchField();
+                com.android.launcher3.ExtendedEditText editText = mSearchUiManager.getEditText();
+                if (editText != null && (!editText.isFocused() || !editText.hasWindowFocus())
+                        && attempts++ < 4) {
+                    mSearchContainer.postDelayed(this, 60);
+                } else {
+                    mPendingGestureSearchFocus = null;
+                }
+            }
+        };
+        mPendingGestureSearchFocus = focusTask;
+        mSearchContainer.post(focusTask);
     }
 
     public void restoreSearchVisibility() {
-        if (!com.android.launcher3.LauncherPrefs.getPrefs(getContext()).getBoolean("ub_search", true)) {
-            mSearchContainer.setVisibility(GONE);
+        if (mPendingGestureSearchFocus != null) {
+            mSearchContainer.removeCallbacks(mPendingGestureSearchFocus);
+            mPendingGestureSearchFocus = null;
+        }
+        boolean showSearch = com.android.launcher3.LauncherPrefs.getPrefs(getContext())
+                .getBoolean("ub_search", true);
+        mSearchContainer.setVisibility(showSearch ? VISIBLE : GONE);
+    }
+
+    public void refreshCustomIconsAndLabels() {
+        for (AdapterHolder holder : mAH) {
+            if (holder != null && holder.mRecyclerView != null) {
+                int count = holder.mRecyclerView.getChildCount();
+                for (int i = 0; i < count; i++) {
+                    View child = holder.mRecyclerView.getChildAt(i);
+                    if (child instanceof com.android.launcher3.BubbleTextView btv
+                            && child.getTag() instanceof com.android.launcher3.model.data.ItemInfoWithIcon iconInfo) {
+                        btv.applyIconAndLabel(iconInfo);
+                    }
+                }
+                if (holder.mAdapter != null) {
+                    holder.mAdapter.notifyDataSetChanged();
+                }
+            }
         }
     }
 
@@ -350,9 +406,45 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
         mActivityContext.addOnDeviceProfileChangeListener(this);
     }
 
+    private DrawerEasterEgg mEasterEgg;
+
+    public boolean startEasterEgg() {
+        if (mEasterEgg == null) {
+            mEasterEgg = new DrawerEasterEgg(this);
+        }
+        return mEasterEgg.start();
+    }
+
+    public void stopEasterEgg() {
+        if (mEasterEgg != null && mEasterEgg.isActive()) {
+            mEasterEgg.stop();
+        }
+    }
+
+    public boolean isEasterEggActive() {
+        return mEasterEgg != null && mEasterEgg.isActive();
+    }
+
+    public boolean onHomeActionDuringEasterEgg() {
+        return mEasterEgg != null && mEasterEgg.onHomeAction();
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        super.onSizeChanged(w, h, oldw, oldh);
+        if (isEasterEggActive()) {
+            post(() -> {
+                if (mEasterEgg != null) {
+                    mEasterEgg.onConfigurationOrSizeChanged();
+                }
+            });
+        }
+    }
+
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        stopEasterEgg();
         mActivityContext.removeOnDeviceProfileChangeListener(this);
     }
 
@@ -375,12 +467,20 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
      * Sets results list for search
      */
     public void setSearchResults(ArrayList<AdapterItem> results) {
+        if (results != null && isEasterEggActive()) {
+            stopEasterEgg();
+        }
         getMainAdapterProvider().clearHighlightedItem();
         if (getSearchResultList().setSearchResults(results)) {
             getSearchRecyclerView().onSearchResultsChanged();
         }
         if (results != null) {
+            MAIN_EXECUTOR.getHandler().removeCallbacks(mResetSearchRunnable);
             animateToSearchState(true);
+            if (!isSearching() && !mSearchTransitionController.isRunning()) {
+                mIsSearching = true;
+                updateSearchResultsVisibility();
+            }
         }
     }
 
@@ -480,6 +580,7 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
      * @param exitSearch Whether to force exit the search state and return to A-Z apps list.
      */
     public void reset(boolean animate, boolean exitSearch) {
+        stopEasterEgg();
         // Scroll Main and Work RV to top. Search RV is done in `resetSearch`.
         for (int i = 0; i < mAH.size(); i++) {
             if (i != SEARCH && mAH.get(i).mRecyclerView != null) {
@@ -497,7 +598,8 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
         updateHeaderScroll(0);
         if (exitSearch) {
             // Reset the search bar and search RV after transitioning home.
-            MAIN_EXECUTOR.getHandler().post(mSearchUiManager::resetSearch);
+            MAIN_EXECUTOR.getHandler().removeCallbacks(mResetSearchRunnable);
+            MAIN_EXECUTOR.getHandler().post(mResetSearchRunnable);
         }
         if (isSearching()) {
             mWorkManager.reset();
@@ -1026,6 +1128,13 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
         if (mNavBarScrimPaint.getColor() != navBarScrimColor) {
             mNavBarScrimPaint.setColor(navBarScrimColor);
             invalidate();
+        }
+        if (isEasterEggActive()) {
+            post(() -> {
+                if (mEasterEgg != null) {
+                    mEasterEgg.onConfigurationOrSizeChanged();
+                }
+            });
         }
     }
 

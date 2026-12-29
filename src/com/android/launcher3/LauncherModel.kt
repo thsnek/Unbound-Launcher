@@ -454,6 +454,20 @@ class LauncherModel(
     }
 
     /**
+     * Runs [consumer] on [MODEL_EXECUTOR] with a snapshot of currently loaded apps without
+     * dropping the request while non-app loader phases (widgets/shortcuts) are still running.
+     */
+    fun runWithAllApps(consumer: Consumer<List<com.android.launcher3.model.data.AppInfo>>) {
+        if (mModelDestroyed) {
+            consumer.accept(emptyList())
+            return
+        }
+        MODEL_EXECUTOR.execute {
+            consumer.accept(ArrayList(mBgAllAppsList.data))
+        }
+    }
+
+    /**
      * A task to be executed on the current callbacks on the UI thread. If there is no current
      * callbacks, the task is ignored.
      */
