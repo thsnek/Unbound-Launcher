@@ -19,7 +19,14 @@
 
 <resources>
 
-    <style name="HomeSettings.Theme" parent="@android:style/Theme.DeviceDefault.Settings">
+    <style name="HomeSettings.Theme" parent="@style/Theme.Material3.DynamicColors.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/ub_surface</item>
+        <item name="android:colorBackground">@color/ub_surface</item>
+        <item name="colorSurface">@color/ub_surface</item>
+        <item name="android:textColorPrimary">@color/ub_text</item>
+        <item name="android:textColorSecondary">@color/ub_secondary</item>
+        <item name="android:colorAccent">@color/ub_accent</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
         <item name="android:listPreferredItemPaddingEnd">16dp</item>
         <item name="android:listPreferredItemPaddingStart">24dp</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
@@ -38,7 +45,7 @@
         <item name="preferenceScreenStyle">@style/HomeSettings.PreferenceScreenStyle</item>
         <item name="preferenceStyle">@style/HomeSettings.PreferenceStyle</item>
         <item name="switchPreferenceCompatStyle">@style/HomeSettings.SwitchPreferenceStyle</item>
-        <item name="android:fontFamily">google-sans-text</item>
+        <item name="android:fontFamily">sans-serif-text</item>
     </style>
 
     <style name="HomeSettings.CategoryStyle" parent="@style/Preference.Category.Material">
@@ -63,12 +70,12 @@
 
     <style name="HomeSettings.PreferenceTitle"
             parent="@android:style/TextAppearance.Material.Subhead">
-        <item name="android:fontFamily">google-sans</item>
-        <item name="android:textSize">20sp</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textSize">17sp</item>
     </style>
 
     <style name="HomeSettings.CategoryTitle" parent="@android:style/TextAppearance.Material.Body2">
-        <item name="android:fontFamily">google-sans-text-medium</item>
+        <item name="android:fontFamily">sans-serif-text-medium</item>
     </style>
 
     <style name="HomeSettings.CollapsingToolbar" parent="@style/Theme.MaterialComponents.DayNight">
@@ -80,8 +87,8 @@
 
     <style name="HomeSettings.CollapsedToolbarTitle"
             parent="@android:style/TextAppearance.DeviceDefault.Widget.ActionBar.Title">
-        <item name="android:fontFamily">google-sans</item>
-        <item name="android:textSize">20sp</item>
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textSize">17sp</item>
     </style>
 
     <style name="HomeSettings.ExpandedToolbarTitle" parent="HomeSettings.CollapsedToolbarTitle">

@@ -40,7 +40,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
 import android.view.animation.Interpolator;
-import android.window.BackEvent;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -288,16 +287,13 @@ public abstract class AbstractSlideInView<T extends Context & ActivityContext>
     }
 
     @Override
-    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-    public void onBackStarted(BackEvent backEvent) {
-        super.onBackStarted(backEvent);
+    public void onBackStarted(float progress) {
+        super.onBackStarted(progress);
         mViewToAnimateInSwipeToDismiss = shouldAnimateContentViewInBackSwipe() ? mContent : this;
     }
 
     @Override
-    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-    public void onBackProgressed(BackEvent backEvent) {
-        final float progress = backEvent.getProgress();
+    public void onBackProgressed(float progress) {
         mSwipeToDismissProgress.updateValue(progress);
     }
 
@@ -307,7 +303,7 @@ public abstract class AbstractSlideInView<T extends Context & ActivityContext>
      * search mode.
      *
      * <p>Note that this method can be expensive, and should only be called from
-     * {@link #onBackStarted(BackEvent)}, not from {@link #onBackProgressed(BackEvent)}.
+     * {@link #onBackStarted(float)}, not from {@link #onBackProgressed(float)}.
      */
     protected boolean shouldAnimateContentViewInBackSwipe() {
         return false;

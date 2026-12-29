@@ -87,25 +87,40 @@ public class SettingsActivity extends FragmentActivity
     public static final String SAVE_HIGHLIGHTED_KEY = "android:preference_highlighted";
 
     private static final String KEY_MINUS_ONE = "pref_enable_minus_one";
-    private static final String SEARCH_PACKAGE = "com.google.android.googlequicksearchbox";
     public static final String KEY_TRUST_APPS = "pref_trust_apps";
 
     private static final String KEY_SUGGESTIONS = "pref_suggestions";
     private static final String SUGGESTIONS_PACKAGE = "com.google.android.as";
 
     @Override
+    protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(com.android.launcher3.Custom.themed(base));
+    }
+
+    private String initialMode;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (!java.util.Objects.equals(initialMode, com.android.launcher3.Custom.INSTANCE
+                .prefs(this).getString("ub_mode", "System"))) recreate();
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
+        initialMode = com.android.launcher3.Custom.INSTANCE.prefs(this).getString("ub_mode", "System");
         super.onCreate(savedInstanceState);
-        setContentView(R.layout.settings_activity);
-
-        setActionBar(findViewById(R.id.action_bar));
-        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
-
         Intent intent = getIntent();
-        if (intent.hasExtra(EXTRA_FRAGMENT_ROOT_KEY) || intent.hasExtra(EXTRA_FRAGMENT_ARGS)
-                || intent.hasExtra(EXTRA_FRAGMENT_HIGHLIGHT_KEY)) {
-            getActionBar().setDisplayHomeAsUpEnabled(true);
-        }
+        boolean main = !intent.hasExtra(EXTRA_FRAGMENT_ROOT_KEY)
+                && !intent.hasExtra(EXTRA_FRAGMENT_ARGS);
+        android.widget.FrameLayout content = new android.widget.FrameLayout(this);
+        content.setId(R.id.content_frame);
+        Chrome.install(this, content, main ? "Search settings" : null, R.drawable.ub_search, () -> {
+            Fragment current = getSupportFragmentManager().findFragmentById(R.id.content_frame);
+            if (current instanceof LauncherSettingsFragment) {
+                Chrome.search((LauncherSettingsFragment) current);
+            }
+        });
 
         if (savedInstanceState == null) {
             Bundle args = intent.getBundleExtra(EXTRA_FRAGMENT_ARGS);
@@ -179,6 +194,16 @@ public class SettingsActivity extends FragmentActivity
 
         protected boolean mDeveloperOptionsEnabled = false;
 
+        private final SettingsUi ui = new SettingsUi(this);
+
+        @Override
+        public void onActivityResult(int requestCode, int resultCode, Intent data) {
+            super.onActivityResult(requestCode, resultCode, data);
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+                ui.result(requestCode, data.getData());
+            }
+        }
+
         private boolean mRestartOnResume = false;
 
         private String mHighLightKey;
@@ -213,6 +238,8 @@ public class SettingsActivity extends FragmentActivity
                 Preference preference = screen.getPreference(i);
                 if (!initPreference(preference)) {
                     screen.removePreference(preference);
+                } else {
+                    ui.bind(preference);
                 }
             }
 
@@ -275,16 +302,10 @@ public class SettingsActivity extends FragmentActivity
         @Override
         public void onViewCreated(View view, Bundle savedInstanceState) {
             super.onViewCreated(view, savedInstanceState);
-            View listView = getListView();
-            final int bottomPadding = listView.getPaddingBottom();
-            listView.setOnApplyWindowInsetsListener((v, insets) -> {
-                v.setPadding(
-                        v.getPaddingLeft(),
-                        v.getPaddingTop(),
-                        v.getPaddingRight(),
-                        bottomPadding + insets.getSystemWindowInsetBottom());
-                return insets.consumeSystemWindowInsets();
-            });
+            setDivider(null);
+            Chrome.updateTitle(requireActivity());
+            ui.groupPreferences();
+            SettingsUi.decorate(getListView());
 
             // Overriding Text Direction in the Androidx preference library to support RTL
             view.setTextDirection(View.TEXT_DIRECTION_LOCALE);
@@ -313,8 +334,8 @@ public class SettingsActivity extends FragmentActivity
                         // Launcher supports rotation by default. No need to show this setting.
                         return false;
                     }
-                    if (!getContext().getResources().getBoolean(
-                            com.android.internal.R.bool.config_supportAutoRotation)) {
+                    if (!requireContext().getPackageManager().hasSystemFeature(
+                            android.content.pm.PackageManager.FEATURE_SCREEN_LANDSCAPE)) {
                         // Not supported by the device, hide setting.
                         return false;
                     }
@@ -350,7 +371,7 @@ public class SettingsActivity extends FragmentActivity
                     );
                     return !info.isTablet(info.realBounds);
                 case KEY_MINUS_ONE:
-                    return LineageUtils.isPackageEnabled(getActivity(), SEARCH_PACKAGE);
+                    return false; // Feed integration is part of Quickstep.
 
                 case KEY_TRUST_APPS:
                     preference.setOnPreferenceClickListener(p -> {
@@ -364,7 +385,8 @@ public class SettingsActivity extends FragmentActivity
                     return true;
 
                 case KEY_SUGGESTIONS:
-                    return LineageUtils.isPackageEnabled(getActivity(), SUGGESTIONS_PACKAGE);
+                    return preference.getIntent() != null && preference.getIntent().resolveActivity(
+                            requireContext().getPackageManager()) != null;
             }
             return true;
         }

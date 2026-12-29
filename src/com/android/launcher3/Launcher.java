@@ -153,8 +153,6 @@ import android.view.WindowManager.LayoutParams;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.animation.OvershootInterpolator;
 import android.widget.Toast;
-import android.window.BackEvent;
-import android.window.OnBackAnimationCallback;
 
 import androidx.annotation.CallSuper;
 import androidx.annotation.NonNull;
@@ -432,6 +430,7 @@ public class Launcher extends StatefulActivity<LauncherState>
     @Override
     @TargetApi(Build.VERSION_CODES.S)
     protected void onCreate(Bundle savedInstanceState) {
+        mCustomRevision = Custom.revision(this);
         mStartupLatencyLogger = createStartupLatencyLogger(
                 sIsNewProcess
                         ? LockedUserState.get(this).isUserUnlockedAtLauncherStartup()
@@ -635,7 +634,7 @@ public class Launcher extends StatefulActivity<LauncherState>
     }
 
     /**
-     * Provide {@link OnBackAnimationCallback} in below order:
+     * Provide {@link LauncherBackCallback} in below order:
      * <ol>
      *  <li> auto cancel action mode handler
      *  <li> drag handler
@@ -651,8 +650,7 @@ public class Launcher extends StatefulActivity<LauncherState>
      * Note that state handler will always be handling the back press event if the previous 3 don't.
      */
     @NonNull
-    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-    protected OnBackAnimationCallback getOnBackAnimationCallback() {
+    protected LauncherBackCallback getLauncherBackCallback() {
         // #1 auto cancel action mode handler
         if (isInAutoCancelActionMode()) {
             return this::finishAutoCancelActionMode;
@@ -678,9 +676,9 @@ public class Launcher extends StatefulActivity<LauncherState>
         }
 
         // #5 state handler
-        return new OnBackAnimationCallback() {
+        return new LauncherBackCallback() {
             @Override
-            public void onBackStarted(BackEvent backEvent) {
+            public void onBackStarted(float progress) {
                 Launcher.this.onBackStarted();
             }
 
@@ -690,9 +688,9 @@ public class Launcher extends StatefulActivity<LauncherState>
             }
 
             @Override
-            public void onBackProgressed(@NonNull BackEvent backEvent) {
+            public void onBackProgressed(float progress) {
                 mStateManager.getState().onBackProgressed(
-                        Launcher.this, backEvent.getProgress());
+                        Launcher.this, progress);
             }
 
             @Override
@@ -1293,9 +1291,11 @@ public class Launcher extends StatefulActivity<LauncherState>
                 // Making sure mAllAppsSessionLogId is not null to avoid double logging.
                 && mAllAppsSessionLogId != null) {
             getAppsView().reset(false);
+            getAppsView().restoreSearchVisibility();
             getAllAppsExitEvent().ifPresent(getStatsLogManager().logger()::log);
             mAllAppsSessionLogId = null;
         } else if (ALL_APPS.equals(state)
+                && mSharedPrefs.getBoolean("ub_search", true)
                 && mSharedPrefs.getBoolean(KEY_DRAWER_OPEN_KEYBOARD, false)) {
             getAppsView().getSearchUiManager().focusSearchField();
         }
@@ -1311,10 +1311,16 @@ public class Launcher extends StatefulActivity<LauncherState>
         return Optional.of(LAUNCHER_ALLAPPS_EXIT);
     }
 
+    private String mCustomRevision;
+
     @Override
     protected void onResume() {
         TraceHelper.INSTANCE.beginSection(ON_RESUME_EVT);
         super.onResume();
+        if (!java.util.Objects.equals(mCustomRevision, Custom.revision(this))) {
+            mCustomRevision = Custom.revision(this);
+            recreate();
+        }
 
         if (mDeferOverlayCallbacks) {
             scheduleDeferredCheck();
@@ -1395,6 +1401,7 @@ public class Launcher extends StatefulActivity<LauncherState>
         mWorkspace.initParentViews(mDragLayer);
         mOverviewPanel = findViewById(R.id.overview_panel);
         mHotseat = findViewById(R.id.hotseat);
+        if (!LauncherPrefs.getPrefs(this).getBoolean("ub_dock", true)) mHotseat.setVisibility(View.GONE);
         mHotseat.setWorkspace(mWorkspace);
 
         // Setup the drag layer
@@ -2124,9 +2131,8 @@ public class Launcher extends StatefulActivity<LauncherState>
     }
 
     @Override
-    @TargetApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     public void onBackPressed() {
-        getOnBackAnimationCallback().onBackInvoked();
+        getLauncherBackCallback().onBackInvoked();
     }
 
     protected void onBackStarted() {
@@ -2281,7 +2287,7 @@ public class Launcher extends StatefulActivity<LauncherState>
     @Override
     public void bindItems(final List<ItemInfo> items, final boolean forceAnimateIcons) {
         bindInflatedItems(items.stream().map(i -> Pair.create(
-                i, getItemInflater().inflateItem(i, getModelWriter()))).toList(),
+                i, getItemInflater().inflateItem(i, getModelWriter()))).collect(java.util.stream.Collectors.toList()),
                 forceAnimateIcons ? new AnimatorSet() : null);
     }
 

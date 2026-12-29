@@ -197,7 +197,7 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
         mActivityContext = ActivityContext.lookupContext(context);
         mAllAppsStore = new AllAppsStore<>(mActivityContext);
 
-        mScrimColor = Themes.getAttrColor(context, R.attr.allAppsScrimColor);
+        mScrimColor = com.android.launcher3.Custom.scrim(context);
         mHeaderThreshold = getResources().getDimensionPixelSize(
                 R.dimen.dynamic_grid_cell_border_spacing);
         mHeaderProtectionColor = Themes.getAttrColor(context, R.attr.allappsHeaderProtectionColor);
@@ -292,6 +292,22 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
             mSearchContainer.setFocusedByDefault(true);
         }
         mSearchUiManager = (SearchUiManager) mSearchContainer;
+        if (!com.android.launcher3.LauncherPrefs.getPrefs(getContext()).getBoolean("ub_search", true)) {
+            mSearchContainer.setVisibility(GONE);
+        }
+    }
+
+    public void openGestureSearch() {
+        mSearchContainer.setVisibility(VISIBLE);
+        mSearchContainer.post(() -> {
+            if (isShown()) mSearchUiManager.focusSearchField();
+        });
+    }
+
+    public void restoreSearchVisibility() {
+        if (!com.android.launcher3.LauncherPrefs.getPrefs(getContext()).getBoolean("ub_search", true)) {
+            mSearchContainer.setVisibility(GONE);
+        }
     }
 
     public List<AllAppsRow> getAdditionalHeaderRows() {

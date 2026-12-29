@@ -74,7 +74,7 @@ public class LauncherBackupAgent extends BackupAgent {
                     .map(File::getName)
                     .filter(n -> n.startsWith(DB_FILE_PREFIX) && n.endsWith(DB_FILE_SUFFIX))
                     .collect(Collectors.joining(", "));
-            if (fileNames.isBlank()) {
+            if (fileNames.isEmpty()) {
                 FileLog.e(TAG, "no database files were successfully restored");
                 LauncherPrefs.get(this).putSync(NO_DB_FILES_RESTORED.to(true));
             } else {

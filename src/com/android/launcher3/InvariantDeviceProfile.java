@@ -416,7 +416,7 @@ public class InvariantDeviceProfile implements SafeCloseable, OnSharedPreference
     private List<DisplayOption> filterByColumnCount(
             List<DisplayOption> allOptions, int numColumns) {
         return allOptions.stream().filter(
-                option -> option.grid.numColumns == numColumns).toList();
+                option -> option.grid.numColumns == numColumns).collect(java.util.stream.Collectors.toList());
     }
 
     /**
@@ -500,6 +500,7 @@ public class InvariantDeviceProfile implements SafeCloseable, OnSharedPreference
         numDatabaseAllAppsColumns = deviceType == TYPE_MULTI_DISPLAY
                 ? closestProfile.numDatabaseAllAppsColumns : closestProfile.numAllAppsColumns;
 
+        Custom.grid(context, this);
         allAppsCellSize = displayOption.allAppsCellSize;
         allAppsBorderSpaces = displayOption.allAppsBorderSpaces;
         allAppsIconSize = displayOption.allAppsIconSizes;

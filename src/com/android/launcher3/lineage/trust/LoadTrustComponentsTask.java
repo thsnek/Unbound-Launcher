@@ -69,7 +69,8 @@ public class LoadTrustComponentsTask extends AsyncTask<Void, Integer, List<Trust
         for (int i = 0; i < numPackages; i++) {
             ResolveInfo app = apps.get(i);
 
-            if (!mAppFilter.shouldShowApp(app.activityInfo.getComponentName())) {
+            if (!mAppFilter.shouldShowApp(new android.content.ComponentName(
+                    app.activityInfo.packageName, app.activityInfo.name))) {
                 continue;
             }
 

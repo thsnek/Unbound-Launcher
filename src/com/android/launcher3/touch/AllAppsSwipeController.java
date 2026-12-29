@@ -159,7 +159,8 @@ public class AllAppsSwipeController extends AbstractStateChangeTouchController {
 
     @Override
     protected LauncherState getTargetState(LauncherState fromState, boolean isDragTowardPositive) {
-        if (fromState == NORMAL && shouldOpenAllApps(isDragTowardPositive)) {
+        if (fromState == NORMAL && shouldOpenAllApps(isDragTowardPositive)
+                && com.android.launcher3.Gestures.defaultUp(mLauncher)) {
             return ALL_APPS;
         } else if (fromState == ALL_APPS && !isDragTowardPositive) {
             return NORMAL;
