@@ -1,11 +1,13 @@
 <p><img src="assets/readme-header.svg" width="100%" alt="Unbound · Android 12+ · Beta" /></p>
 
-Both editions bring Trebuchet, the LineageOS launcher, to Android 12 and newer. You can install them like any other app.
+**Unbound is an Android launcher.** It replaces the screen you see when you go Home and the app drawer you open with a swipe up. You can arrange widgets, group apps into folders and keep your favorites in the dock at the bottom.
+
+Unbound is based on Trebuchet, the home screen that comes with LineageOS. It runs as a regular app on Android 12 and newer, so you can try it without changing your operating system.
 
 <p align="center">
   <a href="https://github.com/thsnek/Unbound-Launcher/releases/latest"><img src="assets/get-unbound.svg" width="46%" alt="Download Unbound" /></a>
   &nbsp;
-  <a href="https://github.com/thsnek/Unbound-Launcher/releases?q=core-v"><img src="assets/get-core.svg" width="46%" alt="Download Unbound Core" /></a>
+  <a href="https://github.com/thsnek/Unbound-Launcher/releases/tag/core-v0.1.1"><img src="assets/get-core.svg" width="46%" alt="Download Unbound Core" /></a>
 </p>
 
 ## Choosing an edition
@@ -14,7 +16,7 @@ Both editions bring Trebuchet, the LineageOS launcher, to Android 12 and newer. 
 
 [**Unbound Core**](https://github.com/thsnek/Unbound-Launcher/tree/core) keeps Trebuchet’s original layout and settings, including **Hidden &amp; Protected apps**. If you miss the home screen you had on LineageOS, start here.
 
-You can keep both installed. To switch, open Android’s settings and search for **Home app**.
+Both editions can stay installed alongside your current launcher. To switch back, search for **Home app** in Android’s settings and select your previous launcher.
 
 ## Inside Unbound
 
