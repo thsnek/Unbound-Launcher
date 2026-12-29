@@ -1,68 +1,104 @@
-
 <div align="center">
 
-<img src="assets/unbound-icon.svg" width="96" height="96" alt="Unbound logo" />
+<img src="assets/unbound-icon.svg" width="88" height="88" alt="Unbound" />
 
 # Unbound
 
-A standalone Android launcher based on LineageOS Trebuchet, available in full **Unbound** and minimal **Unbound Core** editions.
+**Standalone Android launcher built on LineageOS 22.2 Trebuchet.**
 
-[**Download the APK**](https://github.com/thsnek/Unbound-Launcher/releases) · [Unbound Core](https://github.com/thsnek/Unbound-Launcher/tree/core) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/thsnek/Unbound-Launcher/issues/new/choose)
+[![Android 12+](https://img.shields.io/badge/Android-12%2B-18181B?style=flat-square&logo=android&logoColor=A78BFA)](https://github.com/thsnek/Unbound-Launcher/releases)
+[![LineageOS 22.2](https://img.shields.io/badge/Base-LineageOS%2022.2%20(A15)-18181B?style=flat-square)](https://github.com/LineageOS/android_packages_apps_Trebuchet)
+[![License](https://img.shields.io/badge/License-Apache%202.0-18181B?style=flat-square)](LICENSE)
+
+[**Download**](https://github.com/thsnek/Unbound-Launcher/releases) &nbsp;·&nbsp; [**Unbound Core**](https://github.com/thsnek/Unbound-Launcher/tree/core) &nbsp;·&nbsp; [**Changelog**](CHANGELOG.md) &nbsp;·&nbsp; [**Report an Issue**](https://github.com/thsnek/Unbound-Launcher/issues/new/choose)
 
 </div>
 
-> [!WARNING]
-> Unbound is still in beta, so expect some bugs and changes between releases. If you run into any issues, please report them on GitHub.
+<br />
 
 <p align="center">
   <img src="assets/screenshots/welcome.jpg" width="28%" alt="Welcome screen" />
+  &nbsp;
   <img src="assets/screenshots/home.jpg" width="28%" alt="Home screen" />
+  &nbsp;
   <img src="assets/screenshots/settings.jpg" width="28%" alt="Home settings" />
 </p>
 
+> [!NOTE]
+> Unbound is currently in active beta. No root or custom ROM required—just Android 12 or newer, with zero ads, analytics, accounts, or tracking.
+
+---
+
 ## Editions
 
-This repository maintains two separate editions based on LineageOS 22.2 Trebuchet (Android 15). Each edition has its own branch, application ID, release tags, and updater channel, so both can be installed side by side on the same device without interfering with each other.
+Both editions are built on **LineageOS 22.2 Trebuchet (Android 15)** and use separate package IDs, branches, and verified update channels—so they can be installed side by side on the same device.
 
-| | **Unbound** ([`lineage-22.2`](https://github.com/thsnek/Unbound-Launcher/tree/lineage-22.2)) | **Unbound Core** ([`core`](https://github.com/thsnek/Unbound-Launcher/tree/core)) |
-|---|---|---|
-| **Application ID** | `app.unbound.launcher` | `app.unbound.core` |
-| **Upstream base** | LineageOS 22.2 Trebuchet (Android 15) | LineageOS 22.2 Trebuchet (Android 15) |
-| **Goal** | Standalone Trebuchet with extended customization | As close to vanilla Trebuchet as possible |
-| **Customization** | Custom grid/dock sizing, icon packs, icon & label editor, gestures, backups, redesigned settings | Native upstream Trebuchet settings and behavior only |
-| **Release tags** | `vX.Y.Z` (e.g. `v0.1.1-build6`) | `core-vX.Y.Z` (e.g. `core-v0.1.1`) |
-| **APK asset name** | `Unbound-<version>-<code>.apk` | `Unbound-Core-<version>-<code>.apk` |
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <div align="center">
+        <br />
+        <img src="assets/unbound-icon.svg" width="56" height="56" alt="Unbound" />
+        <h3>Unbound</h3>
+        <p><em>Full customization, Trebuchet foundation.</em></p>
+      </div>
+      <ul>
+        <li>Custom home grid, dock count, spacing, and icon/label sizing</li>
+        <li>Icon packs, custom icon shapes, and per-app icon &amp; label editing</li>
+        <li>Drawer columns, visible rows, background opacity, and hidden apps</li>
+        <li>Home gestures (swipe up, swipe down, double-tap)</li>
+        <li>Local layout &amp; settings backup and restore</li>
+        <li>Redesigned Material 3 settings with search</li>
+      </ul>
+      <div align="center">
+        <a href="https://github.com/thsnek/Unbound-Launcher/tree/lineage-22.2"><code>lineage-22.2</code></a> &nbsp;·&nbsp; <code>app.unbound.launcher</code>
+      </div>
+      <br />
+    </td>
+    <td width="50%" valign="top">
+      <div align="center">
+        <br />
+        <img src="assets/unbound-core-icon.svg" width="56" height="56" alt="Unbound Core" />
+        <h3>Unbound Core</h3>
+        <p><em>Pure upstream Trebuchet, standalone.</em></p>
+      </div>
+      <ul>
+        <li>Built directly from upstream LineageOS 22.2 Trebuchet</li>
+        <li>Original home screen, dock, app drawer, widgets, and folders</li>
+        <li>Native upstream launcher settings and Hidden &amp; Protected apps</li>
+        <li>No custom icon/label editors, extra gestures, or Easter eggs</li>
+        <li>Standalone compatibility fixes for stock Android 12–15</li>
+        <li>Clean Material About page and independent Core updater</li>
+      </ul>
+      <div align="center">
+        <a href="https://github.com/thsnek/Unbound-Launcher/tree/core"><code>core</code></a> &nbsp;·&nbsp; <code>app.unbound.core</code>
+      </div>
+      <br />
+    </td>
+  </tr>
+</table>
 
-### What's the difference?
+### Release Channels
 
-- **Unbound** is the full-featured edition. It builds on Trebuchet with extra layout controls, icon packs, per-app icon and label editing, home gestures, local backup/restore, and a redesigned settings experience.
-- **Unbound Core** is built directly from upstream LineageOS 22.2 Trebuchet rather than disabling features from full Unbound. It keeps Trebuchet's original interface, native Material launcher settings, home screen, app drawer, widgets, folders, and Hidden & Protected apps—adding only what is needed to run standalone on stock Android 12–15, direct post-install setup, a native About page, and an isolated updater that only tracks `core-v*` releases.
+| Edition | Branch | Package ID | Release Tag | APK Asset |
+| :--- | :--- | :--- | :--- | :--- |
+| **Unbound** | [`lineage-22.2`](https://github.com/thsnek/Unbound-Launcher/tree/lineage-22.2) | `app.unbound.launcher` | `vX.Y.Z` | `Unbound-<ver>-<code>.apk` |
+| **Unbound Core** | [`core`](https://github.com/thsnek/Unbound-Launcher/tree/core) | `app.unbound.core` | `core-vX.Y.Z` | `Unbound-Core-<ver>-<code>.apk` |
 
-Neither edition includes ads, analytics, tracking, accounts, or subscriptions.
+Each edition's built-in updater only detects releases for its own channel and verifies both **SHA-256 checksums** and **APK signing certificates** before installing.
 
-## Features (Unbound)
-
-Unbound is based on Trebuchet from LineageOS 22.2 and works on Android 12 and newer. You don't need root or a custom ROM to use it.
-
-- **Home screen and dock:** Change the grid size, icon size, labels and spacing. You can also hide the dock, change how many icons it holds or lock your home screen layout.
-- **App drawer:** Change the number of columns and visible rows, adjust the background opacity, hide apps and search through your installed apps.
-- **Appearance:** Supports light and dark themes, icon packs, themed icons and different icon shapes. You can also change the icon and name of individual apps.
-- **Gestures:** Choose what happens when you swipe up, swipe down or double-tap on the home screen.
-- **Backup and restore:** Save your home screen layout and settings to a local file and restore them later.
-- **Updates:** Check for new releases directly from the launcher. APK signatures and SHA-256 checksums are verified automatically.
+---
 
 ## Installation
 
-1. Download and install the APK for the edition you want from [GitHub Releases](https://github.com/thsnek/Unbound-Launcher/releases):
-   - **Unbound:** `Unbound-*.apk` from `v*` releases
-   - **Unbound Core:** `Unbound-Core-*.apk` from `core-v*` releases
-2. Open the launcher and set it as your default home app. You can also do this later from Home settings.
-3. To check for updates, go to **Home settings → About → Check for updates**. Each edition only checks for its own releases.
+1. Download the APK for your preferred edition from [**GitHub Releases**](https://github.com/thsnek/Unbound-Launcher/releases).
+2. Install and launch the app to set it as your default home launcher.
+3. Check for future updates anytime from **Home settings → About → Check for updates**.
 
-If you find a bug or have an idea for a new feature, feel free to [open an issue](https://github.com/thsnek/Unbound-Launcher/issues/new/choose).
+---
 
-## License & Attribution
+## License & Credits
 
-- Unbound and Unbound Core are licensed under the [Apache License 2.0](LICENSE).
-- Based on Trebuchet by [LineageOS](https://lineageos.org/) and Launcher3 / SystemUI from the [Android Open Source Project](https://source.android.com/).
-- Brand icons are from [Simple Icons v13](https://github.com/simple-icons/simple-icons/tree/13.0.0) (CC0). All trademarks belong to their respective owners.
+- Licensed under the [**Apache License 2.0**](LICENSE).
+- Built on **Trebuchet** by [LineageOS](https://lineageos.org/) and **Launcher3 / SystemUI** from the [Android Open Source Project](https://source.android.com/).
+- Brand icons via [Simple Icons v13](https://github.com/simple-icons/simple-icons/tree/13.0.0) (CC0). All trademarks belong to their respective owners.
