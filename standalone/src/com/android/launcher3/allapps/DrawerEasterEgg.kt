@@ -57,6 +57,9 @@ class DrawerEasterEgg(private val container: ActivityAllAppsContainerView<*>) {
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { blendMode = BlendMode.SRC_IN }
     private val icons = mutableSetOf<BubbleTextView>()
     private val timeout = Runnable { if (active && frame == null) fail("No frame received") }
+    private val windowFocus = ViewTreeObserver.OnWindowFocusChangeListener { focused ->
+        if (focused && active) container.invalidate()
+    }
     private val layout = ViewTreeObserver.OnPreDrawListener {
         if (active) updateLayout()
         true
@@ -73,7 +76,7 @@ class DrawerEasterEgg(private val container: ActivityAllAppsContainerView<*>) {
         guardUntil = SystemClock.uptimeMillis() + ViewConfiguration.getDoubleTapTimeout()
         active = true
         container.viewTreeObserver.addOnPreDrawListener(layout)
-        container.postDelayed(timeout,15000)
+        container.viewTreeObserver.addOnWindowFocusChangeListener(windowFocus)
         container.invalidate()
         toast = Toast.makeText(container.context,
             "Press the Home button 4 times to disable the Easter egg.",Toast.LENGTH_LONG).also { it.show() }
@@ -102,11 +105,10 @@ class DrawerEasterEgg(private val container: ActivityAllAppsContainerView<*>) {
         val rv = container.activeRecyclerView ?: return
         if (container.isSearching || container.searchUiManager.editText?.hasFocus() == true && container.isInTouchMode) { stop(); return }
         if (!rv.getGlobalVisibleRect(clip)) return
-        rv.getLocationInWindow(position)
         val insets = container.rootWindowInsets?.getInsets(WindowInsets.Type.systemBars()
             or WindowInsets.Type.displayCutout()) ?: Insets.NONE
         val root = container.rootView
-        clip.intersect(insets.left,insets.top,root.width-insets.right,root.height-insets.bottom)
+        if (!clip.intersect(insets.left,insets.top,root.width-insets.right,root.height-insets.bottom)) return
         val bar = container.searchView
         if (bar.getGlobalVisibleRect(search)) {
             if (search.centerY() < root.height/2) clip.top = maxOf(clip.top,search.bottom)
@@ -133,7 +135,12 @@ class DrawerEasterEgg(private val container: ActivityAllAppsContainerView<*>) {
             }
         }
         if (area.isEmpty) return
-        if (media == null && container.hasWindowFocus()) prepare()
+        // Loading the app list and waiting for window focus can take longer than decoding.
+        // Only enforce a decoder timeout once actual icons have been measured.
+        if (media == null && container.hasWindowFocus()) {
+            container.postDelayed(timeout,60000)
+            prepare()
+        }
         val bitmap = frame ?: return
         val scale = minOf(area.width()/bitmap.width,area.height()/bitmap.height)
         val w = bitmap.width*scale/2
@@ -234,6 +241,7 @@ class DrawerEasterEgg(private val container: ActivityAllAppsContainerView<*>) {
         lastHome = 0
         container.removeCallbacks(timeout)
         container.viewTreeObserver.removeOnPreDrawListener(layout)
+        container.viewTreeObserver.removeOnWindowFocusChangeListener(windowFocus)
         toast?.cancel()
         toast = null
         val player = media

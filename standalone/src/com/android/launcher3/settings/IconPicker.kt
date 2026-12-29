@@ -24,7 +24,6 @@ import com.android.launcher3.R
 import com.android.launcher3.icons.BitmapInfo
 import com.android.launcher3.icons.FastBitmapDrawable
 import com.android.launcher3.lineage.trust.HiddenAppsFilter
-import com.android.launcher3.model.data.AppInfo
 import com.android.launcher3.util.Executors
 import com.android.launcher3.util.Themes
 import java.io.File
@@ -36,19 +35,30 @@ internal data class AppRow(val entry: LauncherActivityInfo, val original: String
     val key = entry.componentName.flattenToString()
 }
 
-// Called only on the model executor. Keep the cached AppInfo artwork pristine.
-internal fun Context.preview(row: AppRow, draft: Bitmap? = null, reset: Boolean = false): Drawable {
-    val app = AppInfo(applicationContext,row.entry,Process.myUserHandle())
-    LauncherAppState.getInstance(applicationContext).iconCache.getTitleAndIcon(app,row.entry,false)
+// Never wait for a cold full model load to finish. Read the in-memory cache first,
+// then use the activity's own drawable on the worker if it has not been cached yet.
+internal fun Context.preview(row: AppRow, draft: Bitmap? = null, reset: Boolean = false,
+                             size: Int = 192): Drawable {
+    val cached = LauncherAppState.getInstance(applicationContext).iconCache
+        .peekInMemoryEntry(row.entry.componentName,Process.myUserHandle())?.bitmap
+        ?.takeUnless { it.isNullOrLowRes }
     val prefs = Custom.prefs(this)
     val pack = prefs.getString("ub_pack","").orEmpty()
     val shape = prefs.getString("ub_shape","System").orEmpty()
     val image = draft ?: if (reset) null else row.image?.let { BitmapFactory.decodeFile(File(filesDir,it).path) }
     if (image == null && pack.isEmpty() && shape == "System") {
         val themed = prefs.getBoolean("pref_allapps_themed_icons",false) && Themes.isThemedIconEnabled(this)
-        return app.newIcon(this,if (themed) BitmapInfo.FLAG_THEMED else 0)
+        return cached?.newIcon(this,if (themed) BitmapInfo.FLAG_THEMED else 0)
+            ?: row.entry.getIcon(0)
     }
-    return FastBitmapDrawable(Custom.renderIcon(this,row.key,pack,shape,image,app.bitmap.icon,192))
+    val fallback = cached?.icon ?: if (image == null) {
+        val source = row.entry.getIcon(0)
+        Bitmap.createBitmap(size,size,Bitmap.Config.ARGB_8888).also {
+            source.setBounds(0,0,size,size)
+            source.draw(android.graphics.Canvas(it))
+        }
+    } else null
+    return FastBitmapDrawable(Custom.renderIcon(this,row.key,pack,shape,image,fallback,size))
 }
 
 class IconPicker : Activity() {
@@ -175,9 +185,9 @@ class IconPicker : Activity() {
             val hit = cache.get(id)
             holder.icon.setImageDrawable(hit?.newDrawable(resources))
             if (hit != null) return
-            Executors.MODEL_EXECUTOR.execute {
+            Executors.UI_HELPER_EXECUTOR.execute {
                 if (holder.bound !== app || isDestroyed) return@execute
-                val drawable = runCatching { preview(app) }.getOrElse {
+                val drawable = runCatching { preview(app,size = dp(48).coerceIn(72,192)) }.getOrElse {
                     runCatching { app.entry.getIcon(0) }.getOrNull()
                 }
                 runOnUiThread {

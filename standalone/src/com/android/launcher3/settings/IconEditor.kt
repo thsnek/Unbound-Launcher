@@ -15,10 +15,7 @@ import androidx.core.widget.doAfterTextChanged
 import com.android.launcher3.Custom
 import com.android.launcher3.R
 import com.android.launcher3.util.Executors
-import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.textfield.TextInputEditText
-import com.google.android.material.textfield.TextInputLayout
 import java.io.File
 import java.util.UUID
 
@@ -31,7 +28,7 @@ class IconEditor : Activity() {
     override fun onRetainNonConfigurationInstance(): Any = draft
     private lateinit var item: AppRow
     private lateinit var icon: ImageView
-    private lateinit var save: MaterialButton
+    private lateinit var save: Button
     private var requestId = 0
 
     override fun onCreate(state: Bundle?) {
@@ -72,8 +69,24 @@ class IconEditor : Activity() {
             setTextColor(getColor(R.color.ub_secondary))
             setPadding(0,dp(4),0,dp(18))
         })
-        val field = TextInputLayout(this).apply { hint = "App label" }
-        val input = TextInputEditText(field.context).apply {
+        val field = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = group(true,true)
+            setPaddingRelative(dp(18),dp(10),dp(18),dp(6))
+        }
+        val caption = TextView(this).apply {
+            text = "App label"
+            setTextColor(getColor(R.color.ub_accent))
+            textSize = 13f
+        }
+        field.addView(caption)
+        val input = EditText(this).apply {
+            id = View.generateViewId()
+            caption.labelFor = id
+            textSize = 17f
+            setTextColor(getColor(R.color.ub_text))
+            hint = item.original
+            backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.ub_accent))
             setSingleLine()
             filters = arrayOf(InputFilter.LengthFilter(80))
             doAfterTextChanged {
@@ -120,12 +133,23 @@ class IconEditor : Activity() {
             render()
         }
         action("Reset label",last = true) { input.setText(item.original) }
-        save = MaterialButton(this).apply { text = "Save"; setOnClickListener { commit() } }
+        fun control(name: String, primary: Boolean) = Button(this).apply {
+            text = name
+            isAllCaps = false
+            textSize = 16f
+            setPaddingRelative(dp(22),0,dp(22),0)
+            setTextColor(getColor(if (primary) R.color.ub_surface else R.color.ub_accent))
+            background = feedback(group(true,true).apply {
+                if (primary) setColor(getColor(R.color.ub_accent))
+            })
+            stateListAnimator = null
+            minHeight = dp(48)
+        }
+        save = control("Save",true).apply { setOnClickListener { commit() } }
         body.addView(LinearLayout(this).apply {
             gravity = Gravity.END
             setPadding(0,dp(14),0,0)
-            addView(MaterialButton(this@IconEditor,null,com.google.android.material.R.attr.materialButtonOutlinedStyle)
-                .apply { text = "Cancel"; setOnClickListener { finish() } })
+            addView(control("Cancel",false).apply { setOnClickListener { finish() } })
             addView(save,LinearLayout.LayoutParams(-2,-2).apply { marginStart = dp(12) })
         },-1,-2)
         render()
@@ -136,7 +160,7 @@ class IconEditor : Activity() {
         val bitmap = draft.bitmap
         val reset = draft.reset
         save.isEnabled = false
-        Executors.MODEL_EXECUTOR.execute {
+        Executors.UI_HELPER_EXECUTOR.execute {
             val result = runCatching { preview(item,bitmap,reset) }.getOrNull()
             runOnUiThread {
                 if (isDestroyed || version != requestId) return@runOnUiThread
