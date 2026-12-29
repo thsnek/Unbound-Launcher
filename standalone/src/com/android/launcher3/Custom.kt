@@ -18,6 +18,7 @@ import java.io.File
 /** Standalone presentation overrides. Do not write modified labels or icons to Trebuchet's DB. */
 object Custom {
     fun prefs(c: Context) = c.applicationContext.getSharedPreferences(LauncherFiles.SHARED_PREFERENCES_KEY, 0)
+
     @JvmStatic fun themed(c: Context): Context {
         val mode = when (c.getSharedPreferences(LauncherFiles.SHARED_PREFERENCES_KEY, 0).getString("ub_mode", "")) {
             "Light" -> Configuration.UI_MODE_NIGHT_NO
@@ -26,11 +27,31 @@ object Custom {
         }
         return c.createConfigurationContext(Configuration().apply { uiMode = mode })
     }
+
     @JvmStatic fun revision(c: Context) = prefs(c).getString("ub_revision", "")
+    @JvmStatic fun iconRevision(c: Context) = prefs(c).getString("ub_icon_revision", "")
+
+    /** Structural or theme change that requires recreating the Launcher activity. */
     fun changed(c: Context) {
-        cache.evictAll()
         prefs(c).edit().putString("ub_revision", java.util.UUID.randomUUID().toString()).apply()
     }
+
+    /** Global icon presentation change (icon pack or shape): evict custom icon cache and refresh in place. */
+    fun iconsChanged(c: Context) {
+        cache.evictAll()
+        prefs(c).edit().putString("ub_icon_revision", java.util.UUID.randomUUID().toString()).apply()
+    }
+
+    /** Single-component label or icon override change: evict only matching entries and refresh in place. */
+    fun itemChanged(c: Context, component: String) {
+        val prefix = "$component/"
+        val snapshot = cache.snapshot()
+        for (k in snapshot.keys) {
+            if (k.startsWith(prefix)) cache.remove(k)
+        }
+        prefs(c).edit().putString("ub_icon_revision", java.util.UUID.randomUUID().toString()).apply()
+    }
+
     @JvmStatic fun grid(c: Context, idp: InvariantDeviceProfile) {
         val p = prefs(c)
         idp.numColumns = p.getInt("ub_cols", idp.numColumns)
@@ -44,23 +65,30 @@ object Custom {
             idp.numDatabaseAllAppsColumns = idp.numAllAppsColumns
         }
     }
+
     @JvmStatic fun scrim(c: Context): Int {
         val color = Themes.getAttrColor(c, R.attr.allAppsScrimColor)
         val opacity = prefs(c).getInt("ub_alpha", -1)
         return if (opacity < 0) color else (color and 0xffffff) or ((opacity * 255 / 100) shl 24)
     }
+
     private fun key(info: ItemInfo): String? {
         if (info.itemType != LauncherSettings.Favorites.ITEM_TYPE_APPLICATION ||
             info.user != Process.myUserHandle()) return null
         return info.targetComponent?.flattenToString()
     }
+
     @JvmStatic fun label(c: Context, info: ItemInfo): CharSequence {
         val name = key(info)?.let { prefs(c).getString("ub_label_$it", null) }
         return name ?: info.title ?: ""
     }
 
-    private val cache = LruCache<String, Bitmap>(72)
+    private val cacheSizeKb = ((Runtime.getRuntime().maxMemory() / 1024L) / 16L).toInt().coerceIn(4096, 12288)
+    private val cache = object : LruCache<String, Bitmap>(cacheSizeKb) {
+        override fun sizeOf(key: String, value: Bitmap): Int = (value.allocationByteCount / 1024).coerceAtLeast(1)
+    }
     private val pending = mutableMapOf<String, MutableList<java.lang.ref.WeakReference<BubbleTextView>>>()
+    private val packLock = Any()
     private var packName = ""
     private val mappings = mutableMapOf<String, String>()
 
@@ -68,36 +96,41 @@ object Custom {
     private fun packIcon(c: Context, pack: String, component: String): Drawable? {
         if (pack.isEmpty()) return null
         val res = c.packageManager.getResourcesForApplication(pack)
-        if (pack != packName) {
-            mappings.clear()
-            fun parse(parser: XmlPullParser) {
-                while (parser.next() != XmlPullParser.END_DOCUMENT && mappings.size < 50000) {
-                    if (parser.eventType != XmlPullParser.START_TAG || parser.name != "item") continue
-                    val name = parser.getAttributeValue(null, "component") ?: continue
-                    val id = parser.getAttributeValue(null, "drawable") ?: continue
-                    mappings[name.removePrefix("ComponentInfo{").removeSuffix("}")] = id
+        val drawableName = synchronized(packLock) {
+            if (pack != packName) {
+                mappings.clear()
+                fun parse(parser: XmlPullParser) {
+                    while (parser.next() != XmlPullParser.END_DOCUMENT && mappings.size < 50000) {
+                        if (parser.eventType != XmlPullParser.START_TAG || parser.name != "item") continue
+                        val name = parser.getAttributeValue(null, "component") ?: continue
+                        val id = parser.getAttributeValue(null, "drawable") ?: continue
+                        mappings[name.removePrefix("ComponentInfo{").removeSuffix("}")] = id
+                    }
                 }
+                val xml = res.getIdentifier("appfilter", "xml", pack)
+                if (xml != 0) res.getXml(xml).use { parse(it) }
+                else res.assets.open("appfilter.xml").use { stream ->
+                    parse(Xml.newPullParser().apply { setInput(stream, "UTF-8") })
+                }
+                packName = pack
             }
-            val xml = res.getIdentifier("appfilter", "xml", pack)
-            if (xml != 0) res.getXml(xml).use { parse(it) }
-            else res.assets.open("appfilter.xml").use { stream ->
-                parse(Xml.newPullParser().apply { setInput(stream, "UTF-8") })
-            }
-            packName = pack
-        }
-        val name = mappings[component] ?: return null
-        return res.getDrawable(res.getIdentifier(name, "drawable", pack), null)
+            mappings[component]
+        } ?: return null
+        val drawableId = res.getIdentifier(drawableName, "drawable", pack)
+        return if (drawableId != 0) res.getDrawable(drawableId, null) else null
     }
 
     @JvmStatic fun icon(view: BubbleTextView, info: ItemInfoWithIcon, original: FastBitmapDrawable): FastBitmapDrawable {
+        if (info.usingLowResIcon()) return original
         val component = key(info) ?: return original
         val c = view.context.applicationContext
         val p = prefs(c)
-        val pack = p.getString("ub_pack", "")!!
-        val shape = p.getString("ub_shape", "System")!!
+        val pack = p.getString("ub_pack", "") ?: ""
+        val shape = p.getString("ub_shape", "System") ?: "System"
         val file = p.getString("ub_image_$component", null)
         if (pack.isEmpty() && file == null && shape == "System") return original
-        val id = "$component/$pack/$shape/$file/${info.bitmap.hashCode()}/${revision(c)}"
+        val targetSize = InvariantDeviceProfile.INSTANCE.get(c).iconBitmapSize.coerceIn(96, 192)
+        val id = "$component/$pack/$shape/${file.orEmpty()}/${info.bitmap.color}/${info.bitmap.flags}/$targetSize"
         cache.get(id)?.let { return FastBitmapDrawable(it).apply { setIsDisabled(info.isDisabled) } }
         if (pending.containsKey(id)) {
             pending[id]!!.add(java.lang.ref.WeakReference(view))
@@ -109,19 +142,33 @@ object Custom {
             val result = runCatching {
                 val image = file?.let { BitmapFactory.decodeFile(File(c.filesDir, it).path) }
                 val icon = if (image == null) runCatching { packIcon(c, pack, component) }.getOrNull() else null
-                val size = 192
-                val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+                val out = Bitmap.createBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(out)
-                val box = RectF(0f, 0f, size.toFloat(), size.toFloat())
+                val box = RectF(0f, 0f, targetSize.toFloat(), targetSize.toFloat())
                 if (shape != "System") {
-                    val radius = when (shape) { "Circle" -> 96f; "Rounded square" -> 42f; else -> 0f }
+                    val radius = when (shape) {
+                        "Circle" -> targetSize / 2f
+                        "Rounded square" -> targetSize * 0.22f
+                        else -> 0f
+                    }
                     canvas.clipPath(Path().apply { addRoundRect(box, radius, radius, Path.Direction.CW) })
                     canvas.drawColor(Color.WHITE)
                 }
                 if (icon != null) {
-                    icon.setBounds(0, 0, size, size)
+                    icon.setBounds(0, 0, targetSize, targetSize)
                     icon.draw(canvas)
-                } else canvas.drawBitmap(image ?: fallback, null, box, Paint(Paint.FILTER_BITMAP_FLAG))
+                } else {
+                    val src = image ?: fallback
+                    if (src != null && !src.isRecycled) {
+                        val drawableBitmap = if (src.config == Bitmap.Config.HARDWARE) {
+                            src.copy(Bitmap.Config.ARGB_8888, false)
+                        } else src
+                        if (drawableBitmap != null) {
+                            canvas.drawBitmap(drawableBitmap, null, box, Paint(Paint.FILTER_BITMAP_FLAG))
+                            if (drawableBitmap !== src) drawableBitmap.recycle()
+                        }
+                    }
+                }
                 out
             }.getOrNull()
             Executors.MAIN_EXECUTOR.execute {

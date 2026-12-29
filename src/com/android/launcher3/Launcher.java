@@ -431,6 +431,7 @@ public class Launcher extends StatefulActivity<LauncherState>
     @TargetApi(Build.VERSION_CODES.S)
     protected void onCreate(Bundle savedInstanceState) {
         mCustomRevision = Custom.revision(this);
+        mCustomIconRevision = Custom.iconRevision(this);
         mStartupLatencyLogger = createStartupLatencyLogger(
                 sIsNewProcess
                         ? LockedUserState.get(this).isUserUnlockedAtLauncherStartup()
@@ -606,6 +607,25 @@ public class Launcher extends StatefulActivity<LauncherState>
                     RuleController.parseRules(this, R.xml.split_configuration));
         }
         TestEventEmitter.INSTANCE.get(this).sendEvent(TestEvent.LAUNCHER_ON_CREATE);
+        maybeHandleEasterEggIntent(getIntent());
+    }
+
+    private boolean maybeHandleEasterEggIntent(Intent intent) {
+        if (intent != null && intent.getBooleanExtra(
+                com.android.launcher3.allapps.DrawerEasterEgg.EXTRA_TRIGGER, false)) {
+            intent.removeExtra(com.android.launcher3.allapps.DrawerEasterEgg.EXTRA_TRIGGER);
+            AbstractFloatingView.closeAllOpenViews(this);
+            mStateManager.goToState(ALL_APPS, false);
+            if (mAppsView != null) {
+                mAppsView.post(() -> {
+                    if (isInState(ALL_APPS)) {
+                        mAppsView.startEasterEgg();
+                    }
+                });
+            }
+            return true;
+        }
+        return false;
     }
 
     protected ModelCallbacks createModelCallbacks() {
@@ -651,6 +671,9 @@ public class Launcher extends StatefulActivity<LauncherState>
      */
     @NonNull
     protected LauncherBackCallback getLauncherBackCallback() {
+        if (mAppsView != null && mAppsView.isEasterEggActive()) {
+            return () -> mAppsView.stopEasterEgg();
+        }
         // #1 auto cancel action mode handler
         if (isInAutoCancelActionMode()) {
             return this::finishAutoCancelActionMode;
@@ -1097,6 +1120,9 @@ public class Launcher extends StatefulActivity<LauncherState>
 
     @Override
     protected void onStop() {
+        if (mAppsView != null && mAppsView.isEasterEggActive()) {
+            mAppsView.stopEasterEgg();
+        }
         super.onStop();
         if (mDeferOverlayCallbacks) {
             checkIfOverlayStillDeferred();
@@ -1312,6 +1338,7 @@ public class Launcher extends StatefulActivity<LauncherState>
     }
 
     private String mCustomRevision;
+    private String mCustomIconRevision;
 
     @Override
     protected void onResume() {
@@ -1319,7 +1346,17 @@ public class Launcher extends StatefulActivity<LauncherState>
         super.onResume();
         if (!java.util.Objects.equals(mCustomRevision, Custom.revision(this))) {
             mCustomRevision = Custom.revision(this);
+            mCustomIconRevision = Custom.iconRevision(this);
             recreate();
+            TraceHelper.INSTANCE.endSection();
+            return;
+        }
+        if (!java.util.Objects.equals(mCustomIconRevision, Custom.iconRevision(this))) {
+            mCustomIconRevision = Custom.iconRevision(this);
+            refreshCustomIconsAndLabels();
+        }
+        if (mAppsView != null && !mAppsView.isSearching()) {
+            mAppsView.restoreSearchVisibility();
         }
 
         if (mDeferOverlayCallbacks) {
@@ -1330,6 +1367,23 @@ public class Launcher extends StatefulActivity<LauncherState>
 
         DragView.removeAllViews(this);
         TraceHelper.INSTANCE.endSection();
+    }
+
+    private void refreshCustomIconsAndLabels() {
+        if (mWorkspace != null) {
+            mWorkspace.mapOverItems((info, view) -> {
+                if (view instanceof BubbleTextView btv
+                        && info instanceof com.android.launcher3.model.data.ItemInfoWithIcon iconInfo) {
+                    btv.applyIconAndLabel(iconInfo);
+                } else if (view instanceof FolderIcon folderIcon) {
+                    folderIcon.invalidate();
+                }
+                return false;
+            });
+        }
+        if (mAppsView != null) {
+            mAppsView.refreshCustomIconsAndLabels();
+        }
     }
 
     @Override
@@ -1661,7 +1715,17 @@ public class Launcher extends StatefulActivity<LauncherState>
         // Check this condition before handling isActionMain, as this will get reset.
         boolean shouldMoveToDefaultScreen = alreadyOnHome && isInState(NORMAL)
                 && AbstractFloatingView.getTopOpenView(this) == null;
+        if (maybeHandleEasterEggIntent(intent)) {
+            TraceHelper.INSTANCE.endSection();
+            return;
+        }
+
         boolean isActionMain = Intent.ACTION_MAIN.equals(intent.getAction());
+        if (isActionMain && mAppsView != null && mAppsView.isEasterEggActive()
+                && mAppsView.onHomeActionDuringEasterEgg()) {
+            TraceHelper.INSTANCE.endSection();
+            return;
+        }
         boolean internalStateHandled = ACTIVITY_TRACKER.handleNewIntent(this);
 
         if (isActionMain) {
@@ -1810,6 +1874,9 @@ public class Launcher extends StatefulActivity<LauncherState>
 
     @Override
     public void onDestroy() {
+        if (mAppsView != null && mAppsView.isEasterEggActive()) {
+            mAppsView.stopEasterEgg();
+        }
         super.onDestroy();
         ACTIVITY_TRACKER.onContextDestroyed(this);
 
@@ -2160,6 +2227,9 @@ public class Launcher extends StatefulActivity<LauncherState>
 
     @Override
     public RunnableList startActivitySafely(View v, Intent intent, ItemInfo item) {
+        if (mAppsView != null && mAppsView.isEasterEggActive()) {
+            mAppsView.stopEasterEgg();
+        }
         if (!hasBeenResumed()) {
             RunnableList result = new RunnableList();
             // Workaround an issue where the WM launch animation is clobbered when finishing the

@@ -21,6 +21,7 @@ internal fun Context.group(first: Boolean, last: Boolean) = GradientDrawable().a
 
 class About : Activity() {
     private val source = "https://github.com/thsnek/android_packages_apps_Trebuchet"
+    private val issuesUrl = "$source/issues/new/choose"
     private val version by lazy { packageManager.getPackageInfo(packageName, 0).versionName.orEmpty() }
     override fun attachBaseContext(base: Context) = super.attachBaseContext(Custom.themed(base))
     private fun text(label: String, size: Int, color: Int = R.color.ub_text) = TextView(this).apply {
@@ -34,8 +35,72 @@ class About : Activity() {
         catch (_: RuntimeException) { Toast.makeText(this, R.string.activity_not_found, Toast.LENGTH_SHORT).show() }
     }
     private fun page(title: String) = open(Intent(this, About::class.java).putExtra("page", title))
-    private fun link(url: String) = open(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    private fun link(url: String) = ReleaseNotesRenderer.openExternalUrl(this, url)
     private fun license(id: Int) = resources.openRawResource(id).bufferedReader().use { it.readText() }
+
+    private fun installedChangelog(): ReleaseNotesDoc = ReleaseNotesDoc(
+        headline = "Unbound $version",
+        intro = listOf("Reliability, icon loading performance, setup polish, and updater improvements for Unbound."),
+        sections = listOf(
+            ReleaseSection(
+                "New features",
+                listOf(
+                    ReleaseBlock(true, "Added a **welcome setup screen** when opening Unbound while another launcher is active, using Android's native default home picker."),
+                    ReleaseBlock(true, "Added a **Set as default launcher** option in Home settings whenever Unbound is not currently your default launcher."),
+                    ReleaseBlock(true, "Added standard Android **Open** entry support after APK installation and from app info or other launchers."),
+                )
+            ),
+            ReleaseSection(
+                "Improvements",
+                listOf(
+                    ReleaseBlock(true, "Reuses valid cached icons immediately when returning to the launcher for faster drawer loading and smoother resumes."),
+                    ReleaseBlock(true, "Applies single-app icon, label, and icon pack changes in place without rebuilding the entire workspace."),
+                    ReleaseBlock(true, "Redesigned updater release notes and the changelog with formatted Markdown sections and Material 3 Expressive styling."),
+                )
+            ),
+            ReleaseSection(
+                "Bug fixes",
+                listOf(
+                    ReleaseBlock(true, "Fixed app drawer search across all installed apps, custom labels, hidden app rules, and the **Open search** gesture."),
+                    ReleaseBlock(true, "Fixed icons briefly appearing gray when returning from other apps or using custom icon shapes."),
+                    ReleaseBlock(true, "Fixed **Report issue** to open Unbound's GitHub issue creation page directly."),
+                )
+            ),
+        )
+    )
+
+    private var versionTapCount = 0
+    private var lastVersionTapAt = 0L
+
+    override fun onPause() {
+        super.onPause()
+        versionTapCount = 0
+        lastVersionTapAt = 0L
+    }
+
+    private fun onVersionTapped() {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - lastVersionTapAt > 2500L) {
+            versionTapCount = 0
+        }
+        lastVersionTapAt = now
+        versionTapCount++
+        if (versionTapCount >= 7) {
+            versionTapCount = 0
+            lastVersionTapAt = 0L
+            val launch = Intent(this, com.android.launcher3.Launcher::class.java)
+                .setAction(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_HOME)
+                .addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                )
+                .putExtra(com.android.launcher3.allapps.DrawerEasterEgg.EXTRA_TRIGGER, true)
+            open(launch)
+            finish()
+        }
+    }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -43,27 +108,7 @@ class About : Activity() {
         title = heading
         val body = Chrome.page(this)
         if (heading == "Changelog") {
-            body.addView(text("Unbound $version · Beta",22))
-            body.addView(text("A standalone fork of LineageOS Trebuchet for regular Android devices. This first public beta needs testing across devices.",16,R.color.ub_secondary).apply {
-                setPadding(0,dp(8),0,dp(12))
-            })
-            fun changes(title: String, vararg lines: String) {
-                body.addView(text(title,16,R.color.ub_accent).apply { setPadding(dp(12),dp(14),0,dp(10)) })
-                lines.forEachIndexed { i,line ->
-                    body.addView(text(line,16).apply {
-                        background = group(i==0,i==lines.lastIndex)
-                        setPadding(dp(16),dp(14),dp(16),dp(14))
-                    },LinearLayout.LayoutParams(-1,-2).apply { bottomMargin = dp(3) })
-                }
-            }
-            changes("New features", "Customize icons, labels, grids and the dock.",
-                "Assign gestures to open search, launch apps or lock the screen.",
-                "Export and restore layouts with the Android file picker.",
-                "Check GitHub Releases for signed updates.")
-            changes("Improvements","Search Home settings and jump to a control.",
-                "Settings follow wallpaper colors in light and dark modes.")
-            changes("Bug fixes","App search matches text anywhere in a name without a five-result limit.",
-                "About shortcuts use rounded, theme-colored feedback.")
+            ReleaseNotesRenderer.render(this, body, installedChangelog(), showHeadline = true) { link(it) }
             return
         }
         if (heading == "Licenses") {
@@ -79,7 +124,12 @@ class About : Activity() {
             gravity = Gravity.CENTER
             setPadding(0,dp(12),0,0)
         })
-        body.addView(text(version,16,R.color.ub_secondary).apply { gravity = Gravity.CENTER })
+        body.addView(text(version,16,R.color.ub_secondary).apply {
+            id = R.id.ub_about_version
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(2), dp(12), dp(2))
+            setOnClickListener { onVersionTapped() }
+        })
         body.addView(text("LineageOS 22.2 · Android 15",14,R.color.ub_secondary).apply {
             gravity = Gravity.CENTER
             setPadding(0,dp(4),0,dp(12))
@@ -102,10 +152,7 @@ class About : Activity() {
         }
         shortcut("Changelog", R.drawable.ub_changes) { page("Changelog") }
         shortcut("GitHub", R.drawable.ub_github) { link(source) }
-        shortcut("Report issue", R.drawable.ub_issue) {
-            open(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-                .putExtra(Intent.EXTRA_TEXT, getString(R.string.unbound_report, version, android.os.Build.VERSION.RELEASE)), "Report issue"))
-        }
+        shortcut("Report issue", R.drawable.ub_issue) { link(issuesUrl) }
         shortcut("Licenses", R.drawable.ub_licenses) { page("Licenses") }
         fun section(name: String) = body.addView(text(name,15,R.color.ub_accent).apply {
             setPadding(dp(12),dp(12),0,dp(10))

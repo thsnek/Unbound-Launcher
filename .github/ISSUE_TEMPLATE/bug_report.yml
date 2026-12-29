@@ -1,0 +1,52 @@
+name: Bug report
+description: Report a bug or unexpected behavior in Unbound
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear and concise description of the bug.
+      placeholder: Describe what went wrong...
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact steps to reproduce the issue.
+      placeholder: |
+        1. Open...
+        2. Tap...
+        3. Observe...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What you expected to happen instead.
+    validations:
+      required: true
+  - type: input
+    id: unbound_version
+    attributes:
+      label: Unbound version
+      description: Found in Home settings -> About.
+      placeholder: e.g. 0.1.1 (4)
+    validations:
+      required: true
+  - type: input
+    id: android_version
+    attributes:
+      label: Android version & device
+      description: Your Android version, ROM/skin, and device model.
+      placeholder: e.g. Android 15 (Pixel 8)
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context or logs
+      description: Screenshots, screen recordings, or logcat excerpts if available.

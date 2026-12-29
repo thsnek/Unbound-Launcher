@@ -348,10 +348,47 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
         mSkipUserBadge = skipUserBadge;
     }
 
+    private boolean mEasterEggStyled = false;
+    private int mSavedNormalDrawablePadding = -1;
+    private int mSavedPadTop = -1;
+    private int mSavedPadBottom = -1;
+
+    public void applyEasterEggTile(android.graphics.Bitmap tile, int sizePx) {
+        if (!mEasterEggStyled) {
+            mEasterEggStyled = true;
+            mSavedNormalDrawablePadding = getCompoundDrawablePadding();
+            mSavedPadTop = getPaddingTop();
+            mSavedPadBottom = getPaddingBottom();
+        }
+        mForceHideDot = true;
+        mDisableRelayout = true;
+        setText("");
+        setCompoundDrawablePadding(0);
+        setPadding(getPaddingLeft(), 0, getPaddingRight(), 0);
+        FastBitmapDrawable drawable = new FastBitmapDrawable(tile);
+        drawable.setBounds(0, 0, sizePx, sizePx);
+        mIcon = drawable;
+        updateIcon(drawable);
+        mDisableRelayout = false;
+    }
+
+    public void clearEasterEggTile() {
+        if (mEasterEggStyled) {
+            mEasterEggStyled = false;
+            setCompoundDrawablePadding(mSavedNormalDrawablePadding);
+            setPadding(getPaddingLeft(), mSavedPadTop, getPaddingRight(), mSavedPadBottom);
+            mSavedNormalDrawablePadding = -1;
+            mSavedPadTop = -1;
+            mSavedPadBottom = -1;
+        }
+        mForceHideDot = false;
+    }
+
     /**
      * Resets the view so it can be recycled.
      */
     public void reset() {
+        clearEasterEggTile();
         mDotInfo = null;
         mDotParams.dotColor = Color.TRANSPARENT;
         mDotParams.appColor = Color.TRANSPARENT;
@@ -493,6 +530,18 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
     @VisibleForTesting
     @UiThread
     public void applyIconAndLabel(ItemInfoWithIcon info) {
+        if (info.usingLowResIcon() && info.getTargetComponent() != null && info.user != null) {
+            com.android.launcher3.icons.cache.BaseIconCache.CacheEntry cached =
+                    LauncherAppState.getInstance(getContext()).getIconCache()
+                            .peekInMemoryEntry(info.getTargetComponent(), info.user);
+            if (cached != null && !cached.bitmap.isNullOrLowRes()) {
+                info.bitmap = cached.bitmap;
+                if (TextUtils.isEmpty(info.title) && !TextUtils.isEmpty(cached.title)) {
+                    info.title = Utilities.trim(cached.title);
+                    info.contentDescription = cached.contentDescription;
+                }
+            }
+        }
         int flags = shouldUseTheme() ? FLAG_THEMED : 0;
         // Remove badge on icons smaller than 48dp.
         if (mHideBadge || mDisplay == DISPLAY_SEARCH_RESULT_SMALL) {

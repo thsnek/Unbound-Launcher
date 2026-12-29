@@ -139,7 +139,14 @@ public abstract class BaseAllAppsAdapter<T extends Context & ActivityContext> ex
          * Returns true if the items represent the same object
          */
         public boolean isSameAs(AdapterItem other) {
-            return (other.viewType == viewType) && (other.getClass() == getClass());
+            if (other.viewType != viewType || other.getClass() != getClass()) {
+                return false;
+            }
+            if (viewType == VIEW_TYPE_ICON && itemInfo != null && other.itemInfo != null) {
+                return java.util.Objects.equals(itemInfo.componentName, other.itemInfo.componentName)
+                        && java.util.Objects.equals(itemInfo.user, other.itemInfo.user);
+            }
+            return true;
         }
 
         /**
@@ -147,7 +154,15 @@ public abstract class BaseAllAppsAdapter<T extends Context & ActivityContext> ex
          * as well. Returning true will prevent redrawing of thee item.
          */
         public boolean isContentSame(AdapterItem other) {
-            return itemInfo == null && other.itemInfo == null;
+            if (itemInfo == null && other.itemInfo == null) {
+                return true;
+            }
+            if (itemInfo == null || other.itemInfo == null) {
+                return false;
+            }
+            return java.util.Objects.equals(itemInfo.title, other.itemInfo.title)
+                    && itemInfo.bitmap == other.itemInfo.bitmap
+                    && itemInfo.runtimeStatusFlags == other.itemInfo.runtimeStatusFlags;
         }
 
         @Nullable
@@ -258,16 +273,108 @@ public abstract class BaseAllAppsAdapter<T extends Context & ActivityContext> ex
         }
     }
 
+    protected boolean mEasterEggMode;
+    protected int mEasterEggTotalTiles;
+    protected int mEasterEggTilePx;
+    protected int mEasterEggIconPx;
+    @Nullable
+    protected DrawerEasterEgg mEasterEgg;
+
+    public void enterEasterEggMode(int cols, int totalTiles, int tilePx, int iconPx,
+            DrawerEasterEgg controller) {
+        mEasterEggMode = true;
+        mEasterEggTotalTiles = totalTiles;
+        mEasterEggTilePx = tilePx;
+        mEasterEggIconPx = iconPx;
+        mEasterEgg = controller;
+        setAppsPerRow(cols);
+        notifyDataSetChanged();
+    }
+
+    public void updateEasterEggMetrics(int tilePx, int iconPx) {
+        if (!mEasterEggMode) return;
+        mEasterEggTilePx = tilePx;
+        mEasterEggIconPx = iconPx;
+        notifyDataSetChanged();
+    }
+
+    public void exitEasterEggMode(int originalAppsPerRow) {
+        if (!mEasterEggMode) return;
+        mEasterEggMode = false;
+        mEasterEggTotalTiles = 0;
+        mEasterEggTilePx = 0;
+        mEasterEggIconPx = 0;
+        mEasterEgg = null;
+        setAppsPerRow(originalAppsPerRow);
+        notifyDataSetChanged();
+    }
+
+    @Nullable
+    private AdapterItem findOrderedIconItem(int iconIndex) {
+        java.util.List<AdapterItem> items = mApps.getAdapterItems();
+        int seen = 0;
+        for (int i = 0; i < items.size(); i++) {
+            AdapterItem item = items.get(i);
+            if (item.viewType == VIEW_TYPE_ICON && item.itemInfo != null) {
+                if (seen == iconIndex) {
+                    return item;
+                }
+                seen++;
+            }
+        }
+        return null;
+    }
+
     @Override
     public void onBindViewHolder(ViewHolder holder, int position) {
         holder.itemView.setVisibility(View.VISIBLE);
+        if (mEasterEggMode && holder.getItemViewType() == VIEW_TYPE_ICON) {
+            BubbleTextView icon = (BubbleTextView) holder.itemView;
+            icon.reset();
+            ViewGroup.LayoutParams lp = icon.getLayoutParams();
+            if (lp != null && lp.height != mEasterEggTilePx) {
+                lp.height = mEasterEggTilePx;
+                icon.setLayoutParams(lp);
+            }
+            AdapterItem realItem = findOrderedIconItem(position);
+            if (realItem != null && realItem.itemInfo != null) {
+                icon.setTag(realItem.itemInfo);
+                icon.setOnClickListener(mOnIconClickListener);
+                icon.setOnLongClickListener(mOnIconLongClickListener);
+                icon.setClickable(true);
+                icon.setLongClickable(true);
+            } else {
+                icon.setTag(DrawerEasterEgg.FILLER_TAG);
+                icon.setOnClickListener(null);
+                icon.setOnLongClickListener(null);
+                icon.setClickable(false);
+                icon.setLongClickable(false);
+            }
+            if (mEasterEgg != null) {
+                mEasterEgg.bindTileForPosition(icon, position);
+            }
+            return;
+        }
         switch (holder.getItemViewType()) {
             case VIEW_TYPE_ICON: {
                 AdapterItem adapterItem = mApps.getAdapterItems().get(position);
                 BubbleTextView icon = (BubbleTextView) holder.itemView;
                 icon.reset();
+                int normalHeight = mActivityContext.getDeviceProfile().allAppsCellHeightPx;
+                ViewGroup.LayoutParams lp = icon.getLayoutParams();
+                if (lp != null && lp.height != normalHeight) {
+                    lp.height = normalHeight;
+                    icon.setLayoutParams(lp);
+                }
+                icon.setOnClickListener(mOnIconClickListener);
+                icon.setOnLongClickListener(mOnIconLongClickListener);
+                icon.setClickable(true);
+                icon.setLongClickable(true);
                 icon.applyFromApplicationInfo(adapterItem.itemInfo);
                 icon.setOnFocusChangeListener(mIconFocusListener);
+                if (mApps.hasSearchResults() && position == 0 && mAdapterProvider != null) {
+                    mAdapterProvider.onBindView(holder, position);
+                }
                 PrivateProfileManager privateProfileManager = mApps.getPrivateProfileManager();
                 if (privateProfileManager != null) {
                     // Set the alpha of the private space icon to 0 upon expanding the header so the
@@ -350,11 +457,17 @@ public abstract class BaseAllAppsAdapter<T extends Context & ActivityContext> ex
 
     @Override
     public int getItemCount() {
+        if (mEasterEggMode) {
+            return mEasterEggTotalTiles;
+        }
         return mApps.getAdapterItems().size();
     }
 
     @Override
     public int getItemViewType(int position) {
+        if (mEasterEggMode) {
+            return VIEW_TYPE_ICON;
+        }
         AdapterItem item = mApps.getAdapterItems().get(position);
         return item.viewType;
     }

@@ -115,17 +115,21 @@ class Updates : FragmentActivity() {
         val amount = label(14)
         val button = MaterialButton(this)
         body.addView(button,LinearLayout.LayoutParams(-2,-2).apply { gravity = Gravity.CENTER })
-        val notesTitle = label(17).apply { gravity = Gravity.START; setTextColor(getColor(R.color.ub_accent)) }
-        val notes = label(16).apply {
+        val notesTitle = label(15).apply {
             gravity = Gravity.START
-            background = group(true,true)
-            setPadding(dp(16),dp(14),dp(16),dp(14))
+            setTextColor(getColor(R.color.ub_accent))
+            setPadding(dp(12), dp(20), dp(12), dp(4))
+        }
+        val notesContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            body.addView(this, LinearLayout.LayoutParams(-1, -2))
         }
         fun size(n: Long) = Formatter.formatFileSize(this,n)
         model.state.observe(this) { s ->
             val r = s.release
             val busy = s.stage == Stage.DOWNLOAD
             val checking = s.stage == Stage.CHECK
+            val hasUpdate = r != null && r.code > model.store.code
             status.text = when(s.stage) {
                 Stage.CHECK -> "Checking GitHub Releases…"
                 Stage.CURRENT -> "You’re up to date"
@@ -170,14 +174,24 @@ class Updates : FragmentActivity() {
                 }
             }
             if (!busy || s.bytes == 0L) {
-                val show = !r?.notes.isNullOrBlank()
-                notesTitle.visibility = if (show) View.VISIBLE else View.GONE
-                notes.visibility = notesTitle.visibility
-                notesTitle.text = "Release notes"
-                notes.text = r?.notes?.lines()?.joinToString("\n") {
-                    it.trimStart('#',' ').removePrefix("- ").let { line ->
-                        if (it.startsWith("- ")) "• $line" else line.replace("**","")
+                if (hasUpdate) {
+                    val doc = ReleaseNotesParser.parse(r?.notes)
+                    notesTitle.visibility = View.VISIBLE
+                    notesContainer.visibility = View.VISIBLE
+                    notesTitle.text = "What’s new in Unbound ${r?.version}"
+                    if (doc.isEmpty) {
+                        ReleaseNotesRenderer.renderEmpty(
+                            this,
+                            notesContainer,
+                            "Release notes are unavailable for this update."
+                        )
+                    } else {
+                        ReleaseNotesRenderer.render(this, notesContainer, doc, showHeadline = false)
                     }
+                } else {
+                    notesTitle.visibility = View.GONE
+                    notesContainer.visibility = View.GONE
+                    notesContainer.removeAllViews()
                 }
             }
         }

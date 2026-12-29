@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="256" height="256" role="img" aria-label="Unbound logo">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#17171F"/>
+      <stop offset="100%" stop-color="#0D0D12"/>
+    </linearGradient>
+  </defs>
+  <rect x="32" y="32" width="960" height="960" rx="224" fill="url(#bg)" stroke="#2A2A38" stroke-width="16"/>
+  <path fill="#FFFFFF" d="M447,368 H361 A144.5,144.5 0,0 0,361,657 H447 V577 H361 A64.5,64.5 0,0 1,361,448 H447 Z"/>
+  <path fill="#A78BFA" d="M578,368 H664 A144.5,144.5 0,0 1,664,657 H578 V577 H664 A64.5,64.5 0,0 0,664,448 H578 Z"/>
+</svg>
