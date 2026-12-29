@@ -149,7 +149,7 @@ public class AppsSearchContainerLayout extends ExtendedEditText
     public void initializeSearch(ActivityAllAppsContainerView<?> appsView) {
         mAppsView = appsView;
         mSearchBarController.initialize(
-                new DefaultAppSearchAlgorithm(getContext(), true),
+                new DefaultAppSearchAlgorithm(getContext(), true, appsView.getAppsStore()),
                 this, mLauncher, this);
         if (isAttachedToWindow()) {
             registerAppsUpdateListener();
@@ -169,6 +169,11 @@ public class AppsSearchContainerLayout extends ExtendedEditText
     @Override
     public void focusSearchField() {
         mSearchBarController.focusSearchField();
+    }
+
+    @Override
+    protected void onFocusChanged(boolean focused, int direction, Rect previouslyFocusedRect) {
+        super.onFocusChanged(focused, direction, previouslyFocusedRect);
     }
 
     @Override
@@ -192,8 +197,12 @@ public class AppsSearchContainerLayout extends ExtendedEditText
 
     @Override
     public void onSearchResult(String query, ArrayList<AdapterItem> items) {
-        if (com.android.launcher3.Flags.enablePrivateSpace()
-                && query.equalsIgnoreCase(getContext().getString(R.string.private_space_label))) {
+        CharSequence currentText = getText();
+        String current = currentText == null ? "" : currentText.toString();
+        if (!current.equals(query)) {
+            return;
+        }
+        if (com.android.launcher3.Flags.enablePrivateSpace() && query.equalsIgnoreCase(getContext().getString(R.string.private_space_label))) {
             privateSpaceQuery();
             return;
         }

@@ -294,6 +294,12 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
         mSearchUiManager = (SearchUiManager) mSearchContainer;
     }
 
+    private final Runnable mResetSearchRunnable = () -> {
+        if (mSearchUiManager != null) {
+            mSearchUiManager.resetSearch();
+        }
+    };
+
     public List<AllAppsRow> getAdditionalHeaderRows() {
         return List.of();
     }
@@ -364,7 +370,12 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
             getSearchRecyclerView().onSearchResultsChanged();
         }
         if (results != null) {
+            MAIN_EXECUTOR.getHandler().removeCallbacks(mResetSearchRunnable);
             animateToSearchState(true);
+            if (!isSearching() && !mSearchTransitionController.isRunning()) {
+                mIsSearching = true;
+                updateSearchResultsVisibility();
+            }
         }
     }
 
@@ -481,7 +492,8 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
         updateHeaderScroll(0);
         if (exitSearch) {
             // Reset the search bar and search RV after transitioning home.
-            MAIN_EXECUTOR.getHandler().post(mSearchUiManager::resetSearch);
+            MAIN_EXECUTOR.getHandler().removeCallbacks(mResetSearchRunnable);
+            MAIN_EXECUTOR.getHandler().post(mResetSearchRunnable);
         }
         if (isSearching()) {
             mWorkManager.reset();

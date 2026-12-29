@@ -20,13 +20,13 @@ import static com.android.launcher3.lineage.trust.db.TrustComponent.Kind.PROTECT
 
 import android.app.ActionBar;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.view.Menu;
 import android.view.MenuInflater;
 import android.view.MenuItem;
 import android.view.View;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.Toast;
@@ -48,6 +48,7 @@ import com.android.launcher3.R;
 import com.android.launcher3.lineage.LineageUtils;
 import com.android.launcher3.lineage.trust.db.TrustComponent;
 import com.android.launcher3.lineage.trust.db.TrustDatabaseHelper;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 
 import java.util.List;
 
@@ -69,17 +70,23 @@ public class TrustAppsActivity extends Activity implements
     protected void onCreate(@Nullable Bundle savedInstance) {
         super.onCreate(savedInstance);
 
+        setContentView(R.layout.settings_activity);
+        setActionBar(findViewById(R.id.action_bar));
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+
         ActionBar actionBar = getActionBar();
         if (actionBar != null) {
             actionBar.setDisplayHomeAsUpEnabled(true);
         }
 
-        setupEdgeToEdge();
-        setContentView(R.layout.activity_hidden_apps);
+        FrameLayout contentFrame = findViewById(R.id.content_frame);
+        getLayoutInflater().inflate(R.layout.activity_hidden_apps, contentFrame, true);
         mRecyclerView = findViewById(R.id.hidden_apps_list);
         mLoadingView = findViewById(R.id.hidden_apps_loading);
         mLoadingView.setVisibility(View.VISIBLE);
         mProgressBar = findViewById(R.id.hidden_apps_progress_bar);
+
+        setupEdgeToEdge();
 
         final boolean hasSecureKeyguard = LineageUtils.hasSecureKeyguard(this);
         mAdapter = new TrustAppsAdapter(this, hasSecureKeyguard);
@@ -144,16 +151,14 @@ public class TrustAppsActivity extends Activity implements
     }
 
     private void setupEdgeToEdge() {
-        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content),
+        final int baseBottom = mRecyclerView.getPaddingBottom();
+        mRecyclerView.setClipToPadding(false);
+        ViewCompat.setOnApplyWindowInsetsListener(mRecyclerView,
                 (v, windowInsets) -> {
                     Insets insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
-                    // Apply the insets paddings to the view.
-                    v.setPadding(insets.left, insets.top, insets.right, insets.bottom);
-
-                    // Return CONSUMED if you don't want the window insets to keep being
-                    // passed down to descendant views.
-                    return WindowInsetsCompat.CONSUMED;
+                    v.setPadding(v.getPaddingLeft(), v.getPaddingTop(),
+                            v.getPaddingRight(), baseBottom + insets.bottom);
+                    return windowInsets;
                 });
     }
 
@@ -167,7 +172,7 @@ public class TrustAppsActivity extends Activity implements
                 .putBoolean(KEY_TRUST_ONBOARDING, true)
                 .apply();
 
-        new AlertDialog.Builder(this)
+        new MaterialAlertDialogBuilder(this)
                 .setView(R.layout.dialog_trust_welcome)
                 .setPositiveButton(android.R.string.ok, null)
                 .show();

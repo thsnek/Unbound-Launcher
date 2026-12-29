@@ -126,7 +126,9 @@ class UpdatesActivity : FragmentActivity() {
 
         val toolbar = MaterialToolbar(this).apply {
             setTitle(R.string.core_updates_title)
+            setTitleTextColor(onSurface)
             setNavigationIcon(androidx.appcompat.R.drawable.abc_ic_ab_back_material)
+            setNavigationIconTint(onSurface)
             setNavigationContentDescription(android.R.string.cancel)
             setNavigationOnClickListener { finish() }
         }

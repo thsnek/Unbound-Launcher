@@ -232,6 +232,18 @@ public abstract class BaseIconCache {
         workerHandler.post(() -> updateIconParamsBg(iconDpi, iconPixelSize, true));
     }
 
+    @Nullable
+    public CacheEntry peekInMemoryEntry(@NonNull ComponentName componentName,
+            @NonNull UserHandle user) {
+        return mCache.get(new ComponentKey(componentName, user));
+    }
+
+    protected void putInMemoryEntryLocked(@NonNull ComponentKey key, @NonNull CacheEntry entry) {
+        if (!entry.bitmap.isNullOrLowRes()) {
+            mCache.put(key, entry);
+        }
+    }
+
     private synchronized void updateIconParamsBg(final int iconDpi, final int iconPixelSize,
             final boolean forceReset) {
         if (!forceReset && mIconDpi == iconDpi && mIconPixelSize == iconPixelSize) {

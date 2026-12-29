@@ -421,27 +421,55 @@ public class IconCache extends BaseIconCache {
             Pair<UserHandle, Boolean> sectionKey,
             List<IconRequestInfo<T>> filteredList,
             Map<ComponentName, List<IconRequestInfo<T>>> duplicateIconRequestsMap) {
+        final UserHandle user = sectionKey.first;
+        final boolean useLowRes = sectionKey.second;
+        final List<IconRequestInfo<T>> dbNeededList = new java.util.ArrayList<>();
+        final Map<ComponentName, List<IconRequestInfo<T>>> missingMap = new java.util.HashMap<>();
+
+        // Serve entries that are already valid in memory before touching SQLite.
+        for (Map.Entry<ComponentName, List<IconRequestInfo<T>>> mapEntry :
+                duplicateIconRequestsMap.entrySet()) {
+            ComponentName cn = mapEntry.getKey();
+            List<IconRequestInfo<T>> requests = mapEntry.getValue();
+            CacheEntry cached = peekInMemoryEntry(cn, user);
+            if (cached != null
+                    && !TextUtils.isEmpty(cached.title)
+                    && !cached.bitmap.isNullOrLowRes()
+                    && !isDefaultIcon(cached.bitmap, user)) {
+                for (IconRequestInfo<T> iconRequest : requests) {
+                    applyCacheEntry(cached, iconRequest.itemInfo);
+                }
+            } else {
+                missingMap.put(cn, requests);
+                dbNeededList.addAll(requests);
+            }
+        }
+
+        if (missingMap.isEmpty()) {
+            return;
+        }
+
         Trace.beginSection("loadIconSubsectionWithDatabase");
         try (Cursor c = createBulkQueryCursor(
-                filteredList,
-                /* user = */ sectionKey.first,
-                /* useLowResIcons = */ sectionKey.second)) {
+                dbNeededList,
+                /* user = */ user,
+                /* useLowResIcons = */ useLowRes)) {
             // Database title and icon loading
             int componentNameColumnIndex = c.getColumnIndexOrThrow(IconDB.COLUMN_COMPONENT);
             while (c.moveToNext()) {
                 ComponentName cn = ComponentName.unflattenFromString(
                         c.getString(componentNameColumnIndex));
                 List<IconRequestInfo<T>> duplicateIconRequests =
-                        duplicateIconRequestsMap.get(cn);
+                        missingMap.get(cn);
 
                 if (cn != null) {
                     if (duplicateIconRequests != null) {
                         CacheEntry entry = cacheLocked(
                                 cn,
-                                /* user = */ sectionKey.first,
+                                /* user = */ user,
                                 () -> duplicateIconRequests.get(0).launcherActivityInfo,
                                 LauncherActivityCachingLogic.INSTANCE,
-                                sectionKey.second ? LookupFlag.USE_LOW_RES : LookupFlag.DEFAULT,
+                                useLowRes ? LookupFlag.USE_LOW_RES : LookupFlag.DEFAULT,
                                 c);
 
                         for (IconRequestInfo<T> iconRequest : duplicateIconRequests) {
@@ -461,8 +489,8 @@ public class IconCache extends BaseIconCache {
 
         Trace.beginSection("loadIconSubsectionWithFallback");
         // Fallback title and icon loading
-        for (ComponentName cn : duplicateIconRequestsMap.keySet()) {
-            IconRequestInfo<T> iconRequestInfo = duplicateIconRequestsMap.get(cn).get(0);
+        for (ComponentName cn : missingMap.keySet()) {
+            IconRequestInfo<T> iconRequestInfo = missingMap.get(cn).get(0);
             ItemInfoWithIcon itemInfo = iconRequestInfo.itemInfo;
             BitmapInfo icon = itemInfo.bitmap;
             boolean loadFallbackTitle = TextUtils.isEmpty(itemInfo.title);
@@ -493,17 +521,22 @@ public class IconCache extends BaseIconCache {
                             /* usePackageIcon= */ false,
                             /* usePackageTitle= */ loadFallbackTitle,
                             cn,
-                            sectionKey.first);
+                            user);
                 }
                 if (loadFallbackTitle && TextUtils.isEmpty(entry.title) && lai != null) {
                     loadFallbackTitle(
                             lai,
                             entry,
                             LauncherActivityCachingLogic.INSTANCE,
-                            sectionKey.first);
+                            user);
                 }
 
-                for (IconRequestInfo<T> iconRequest : duplicateIconRequestsMap.get(cn)) {
+                if (!entry.bitmap.isNullOrLowRes() && !isDefaultIcon(entry.bitmap, user)
+                        && !TextUtils.isEmpty(entry.title)) {
+                    putInMemoryEntryLocked(new ComponentKey(cn, user), entry);
+                }
+
+                for (IconRequestInfo<T> iconRequest : missingMap.get(cn)) {
                     applyCacheEntry(entry, iconRequest.itemInfo);
                 }
             }

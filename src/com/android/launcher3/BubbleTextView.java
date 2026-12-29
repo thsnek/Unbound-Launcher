@@ -484,6 +484,18 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
     @VisibleForTesting
     @UiThread
     public void applyIconAndLabel(ItemInfoWithIcon info) {
+        if (info.usingLowResIcon() && info.getTargetComponent() != null && info.user != null) {
+            com.android.launcher3.icons.cache.BaseIconCache.CacheEntry cached =
+                    LauncherAppState.getInstance(getContext()).getIconCache()
+                            .peekInMemoryEntry(info.getTargetComponent(), info.user);
+            if (cached != null && !cached.bitmap.isNullOrLowRes()) {
+                info.bitmap = cached.bitmap;
+                if (TextUtils.isEmpty(info.title) && !TextUtils.isEmpty(cached.title)) {
+                    info.title = Utilities.trim(cached.title);
+                    info.contentDescription = cached.contentDescription;
+                }
+            }
+        }
         int flags = shouldUseTheme() ? FLAG_THEMED : 0;
         // Remove badge on icons smaller than 48dp.
         if (mHideBadge || mDisplay == DISPLAY_SEARCH_RESULT_SMALL) {
