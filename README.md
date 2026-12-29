@@ -1,57 +1,35 @@
 <div align="center">
 
-<img src="assets/unbound-icon.svg" width="112" height="112" alt="Unbound icon" />
+<img src="assets/unbound-icon.svg" width="96" height="96" alt="Unbound logo" />
 
 # Unbound
 
-**A fast, lightweight, open-source Android home screen built on LineageOS Trebuchet.**
+A home screen app for Android 12 and newer, based on LineageOS Trebuchet.
 
-[![Latest Release](https://img.shields.io/github/v/release/thsnek/android_packages_apps_Trebuchet?include_prereleases&style=flat-square&color=A78BFA&label=Release)](https://github.com/thsnek/android_packages_apps_Trebuchet/releases/latest)
-[![Android 12+](https://img.shields.io/badge/Android-12%2B%20(API%2031–35)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/thsnek/android_packages_apps_Trebuchet/releases)
-[![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue?style=flat-square)](LICENSE)
-[![Issues](https://img.shields.io/github/issues/thsnek/android_packages_apps_Trebuchet?style=flat-square&color=6366F1)](https://github.com/thsnek/android_packages_apps_Trebuchet/issues)
-
-*No root · No custom ROM · No ads · No tracking · No accounts*
-
-[Download APK](https://github.com/thsnek/android_packages_apps_Trebuchet/releases/latest) · [Changelog](CHANGELOG.md) · [Report an Issue](https://github.com/thsnek/android_packages_apps_Trebuchet/issues/new/choose)
+[**Download the APK**](https://github.com/thsnek/android_packages_apps_Trebuchet/releases/latest) · [Changelog](CHANGELOG.md) · [Report an issue](https://github.com/thsnek/android_packages_apps_Trebuchet/issues/new/choose)
 
 </div>
 
----
+<p align="center">
+  <img src="assets/screenshots/welcome.png" width="22%" alt="Welcome screen" />
+  <img src="assets/screenshots/drawer.png" width="22%" alt="App drawer" />
+  <img src="assets/screenshots/search.png" width="22%" alt="App search" />
+  <img src="assets/screenshots/settings.png" width="22%" alt="Settings" />
+</p>
 
-## Overview
+## About
 
-**Unbound** is a standalone fork of [LineageOS Trebuchet](https://github.com/LineageOS/android_packages_apps_Trebuchet/tree/893f247c0e6768ec09288eb95c7b700af1cbf98b) (`lineage-22.2`, Android 15) packaged to run as a regular installable Home app on stock and custom Android 12+ devices. It keeps Launcher3's responsive workspace, app drawer, folders, widgets, and animations while adding practical customization, backup/restore, and signed in-app updates.
+Unbound is a fork of the LineageOS 22.2 Trebuchet launcher that installs like a normal app. It needs no root and no custom ROM. It has no ads, accounts or analytics.
 
-## Download & Install
+You can change the grid, dock, app drawer, icons, labels and gestures, use icon packs and themed icons, and back up or restore your layout.
 
-1. Download the latest signed APK from [**GitHub Releases**](https://github.com/thsnek/android_packages_apps_Trebuchet/releases/latest) (`Unbound-0.1.1-4.apk`).
-2. Install the APK using Android's package installer and tap **Open**.
-3. On the welcome screen, tap **Set as default launcher** to choose Unbound through Android's native Home picker—or tap **Not now** to configure Home settings first.
-4. You can switch your default launcher anytime from **Home settings → Set as default launcher** or **Android Settings → Apps → Default apps → Home app**.
+## Install
 
-> [!TIP]
-> Grant notification access only if you want notification dots. Widget pinning and binding use Android's standard consent dialog.
+1. Download the latest APK from [GitHub Releases](https://github.com/thsnek/android_packages_apps_Trebuchet/releases/latest) and install it.
+2. Tap **Open**. If another launcher is active, Unbound offers to become your default home app. You can skip this and do it later from Home settings.
+3. Future updates: **Home settings > About > Check for updates**. Unbound only checks when you ask. It verifies the file size, SHA-256 hash, package name and signing certificate before handing the APK to Android.
 
-## Key Features
-
-| Area | Highlights |
-| :--- | :--- |
-| **Appearance** | System / Light / Dark modes, Material You dynamic colors, themed icons, icon shapes, `appfilter.xml` icon packs, and per-app custom icons & labels. |
-| **Home Screen** | Custom grid columns & rows, side padding, dock visibility & icon count, independent home/drawer icon & label sizing, and layout lock. |
-| **App Drawer & Search** | Fast memory-cached icon loading, full & partial case-insensitive search (including custom labels), hidden & protected apps, customizable columns/rows, and scrim opacity. |
-| **Gestures** | Swipe up, swipe down, and double tap on empty home space to open the app drawer, jump straight into search, launch any app, expand notifications, or lock the screen (optional Accessibility service for notifications/lock only). |
-| **Backup & Restore** | Export and restore workspace layouts, appearance settings, custom labels, and local icon images via Android's document picker. |
-| **Built-in Updater** | On-demand GitHub Releases checker with formatted release notes, SHA-256 verification, and signing certificate checks. |
-
-## Built-in Updater & Security
-
-Unbound never polls in the background or sends analytics. To check for updates manually, open **Home settings → About → Check for updates**:
-
-- Fetches compatible releases from [this repository's GitHub Releases](https://github.com/thsnek/android_packages_apps_Trebuchet/releases) (`Unbound-<versionName>-<versionCode>.apk`, optional `-minNN` suffix).
-- Displays formatted, user-facing release notes for the available update.
-- Verifies **file size**, **SHA-256 digest** (from GitHub's release asset API), **package name**, **version monotonicity**, **minimum SDK**, and **APK signing certificate match** before handing the APK to Android's package installer.
-- Downloads stay in private app cache, cancel immediately if you leave the screen, and are automatically cleaned up after replacement.
+Found a bug or want a feature? [Open an issue](https://github.com/thsnek/android_packages_apps_Trebuchet/issues/new/choose).
 
 ## Building from Source
 

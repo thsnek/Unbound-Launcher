@@ -348,47 +348,42 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
         mSkipUserBadge = skipUserBadge;
     }
 
-    private boolean mEasterEggStyled = false;
-    private int mSavedNormalDrawablePadding = -1;
-    private int mSavedPadTop = -1;
-    private int mSavedPadBottom = -1;
+    private boolean mEasterEggActive = false;
+    private int mEasterEggLevel = -1;
 
-    public void applyEasterEggTile(android.graphics.Bitmap tile, int sizePx) {
-        if (!mEasterEggStyled) {
-            mEasterEggStyled = true;
-            mSavedNormalDrawablePadding = getCompoundDrawablePadding();
-            mSavedPadTop = getPaddingTop();
-            mSavedPadBottom = getPaddingBottom();
+    public void applyEasterEggBrightness(int level) {
+        if (!mEasterEggActive) {
+            mEasterEggActive = true;
+            mForceHideDot = true;
+            setTextVisibility(false);
         }
-        mForceHideDot = true;
-        mDisableRelayout = true;
-        setText("");
-        setCompoundDrawablePadding(0);
-        setPadding(getPaddingLeft(), 0, getPaddingRight(), 0);
-        FastBitmapDrawable drawable = new FastBitmapDrawable(tile);
-        drawable.setBounds(0, 0, sizePx, sizePx);
-        mIcon = drawable;
-        updateIcon(drawable);
-        mDisableRelayout = false;
+        if (mEasterEggLevel != level) {
+            mEasterEggLevel = level;
+            if (mIcon != null) {
+                mIcon.setEasterEggBrightness(level);
+            }
+        }
     }
 
-    public void clearEasterEggTile() {
-        if (mEasterEggStyled) {
-            mEasterEggStyled = false;
-            setCompoundDrawablePadding(mSavedNormalDrawablePadding);
-            setPadding(getPaddingLeft(), mSavedPadTop, getPaddingRight(), mSavedPadBottom);
-            mSavedNormalDrawablePadding = -1;
-            mSavedPadTop = -1;
-            mSavedPadBottom = -1;
+    public void clearEasterEggEffect() {
+        if (!mEasterEggActive) {
+            return;
         }
+        mEasterEggActive = false;
+        mEasterEggLevel = -1;
         mForceHideDot = false;
+        setTextVisibility(true);
+        if (mIcon != null) {
+            mIcon.clearEasterEggBrightness();
+        }
+        invalidate();
     }
 
     /**
      * Resets the view so it can be recycled.
      */
     public void reset() {
-        clearEasterEggTile();
+        clearEasterEggEffect();
         mDotInfo = null;
         mDotParams.dotColor = Color.TRANSPARENT;
         mDotParams.appColor = Color.TRANSPARENT;
@@ -1342,6 +1337,9 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
         }
         mIcon = icon;
         if (mIcon != null) {
+            if (mEasterEggActive && mEasterEggLevel >= 0) {
+                mIcon.setEasterEggBrightness(mEasterEggLevel);
+            }
             mIcon.setVisible(getWindowVisibility() == VISIBLE && isShown(), false);
         }
     }

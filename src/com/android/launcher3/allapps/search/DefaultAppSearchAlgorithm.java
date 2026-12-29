@@ -154,8 +154,15 @@ public class DefaultAppSearchAlgorithm implements SearchAlgorithm<AdapterItem> {
         ApiWrapper apiWrapper = ApiWrapper.INSTANCE.get(context);
         PackageManagerHelper pmHelper = PackageManagerHelper.INSTANCE.get(context);
         UserManager userManager = context.getSystemService(UserManager.class);
+        List<UserHandle> profiles = userCache.getUserProfiles();
+        if (profiles == null || profiles.isEmpty()) {
+            profiles = userManager != null ? userManager.getUserProfiles() : null;
+        }
+        if (profiles == null || profiles.isEmpty()) {
+            profiles = Collections.singletonList(android.os.Process.myUserHandle());
+        }
         List<AppInfo> result = new ArrayList<>();
-        for (UserHandle user : userCache.getUserProfiles()) {
+        for (UserHandle user : profiles) {
             if (isQuietModeSafe(userManager, user, null)) {
                 continue;
             }
@@ -245,6 +252,18 @@ public class DefaultAppSearchAlgorithm implements SearchAlgorithm<AdapterItem> {
 
             String displayLabel = Custom.label(context, info).toString();
             String originalLabel = info.title != null ? info.title.toString() : "";
+            if (TextUtils.isEmpty(originalLabel) && TextUtils.isEmpty(displayLabel)) {
+                try {
+                    android.content.pm.PackageManager pm = context.getPackageManager();
+                    CharSequence resolved = pm.getActivityInfo(info.componentName, 0).loadLabel(pm);
+                    if (resolved != null) {
+                        originalLabel = resolved.toString();
+                        displayLabel = originalLabel;
+                    }
+                } catch (RuntimeException | android.content.pm.PackageManager.NameNotFoundException ignored) {
+                    // Component unavailable
+                }
+            }
 
             int rank = matchRank(displayLabel, originalLabel, queryTextLower, matcher);
             if (rank >= 0) {
@@ -269,20 +288,20 @@ public class DefaultAppSearchAlgorithm implements SearchAlgorithm<AdapterItem> {
 
     private static int matchRank(String displayLabel, String originalLabel, String queryTextLower,
             StringMatcherUtility.StringMatcher matcher) {
-        String displayLower = displayLabel.toLowerCase(Locale.ROOT);
+        String displayLower = TitleMatch.normalize(displayLabel);
         if (displayLower.startsWith(queryTextLower)) {
             return 0;
         }
-        if (TitleMatch.contains(displayLabel, queryTextLower)
+        if (displayLower.contains(queryTextLower)
                 || StringMatcherUtility.matches(queryTextLower, displayLabel, matcher)) {
             return 1;
         }
         if (!TextUtils.isEmpty(originalLabel) && !originalLabel.equals(displayLabel)) {
-            String originalLower = originalLabel.toLowerCase(Locale.ROOT);
+            String originalLower = TitleMatch.normalize(originalLabel);
             if (originalLower.startsWith(queryTextLower)) {
                 return 2;
             }
-            if (TitleMatch.contains(originalLabel, queryTextLower)
+            if (originalLower.contains(queryTextLower)
                     || StringMatcherUtility.matches(queryTextLower, originalLabel, matcher)) {
                 return 3;
             }

@@ -63,7 +63,8 @@ internal class UpdateModel(private val app: Application) : AndroidViewModel(app)
                 val reason = when (e) {
                     is java.net.UnknownHostException, is java.net.ConnectException -> "Offline or GitHub unavailable"
                     is java.net.SocketTimeoutException -> "Connection timed out"
-                    is java.io.IOException -> e.message ?: "Transfer failed"
+                    is javax.net.ssl.SSLException -> "Secure connection failed"
+                    is java.io.IOException -> e.message?.takeUnless { it.contains("Exception:") } ?: "Transfer failed"
                     else -> "Unable to read or verify this release"
                 }
                 post(UpdateState(Stage.ERROR,release,problem = reason))

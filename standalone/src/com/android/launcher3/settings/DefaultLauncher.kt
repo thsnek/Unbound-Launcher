@@ -197,7 +197,7 @@ class LauncherEntryActivity : Activity() {
 
         card.addView(
             TextView(this).apply {
-                text = "A fast, open-source home screen built on Trebuchet — lightweight, customizable, and free of ads or tracking."
+                text = "Set Unbound as your default home app to get started, or open settings first."
                 textSize = 15f
                 setTextColor(getColor(R.color.ub_secondary))
                 gravity = Gravity.CENTER

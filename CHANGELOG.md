@@ -19,6 +19,7 @@ Reliability, icon loading performance, setup polish, and updater improvements fo
 
 - Fixed app drawer search reliability across all installed apps, custom labels, hidden app rules, and the **Open search** gesture.
 - Fixed icons briefly appearing gray when returning from other apps or using custom icon shapes.
+- Fixed startup and profile-loading crashes on stock Android 12–14 devices when running as a regular user-installed app.
 - Fixed **Report issue** in About to open Unbound's GitHub issue creation page directly.
 <!-- user-notes-end -->
 

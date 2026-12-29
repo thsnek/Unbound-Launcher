@@ -63,6 +63,7 @@ class About : Activity() {
                 listOf(
                     ReleaseBlock(true, "Fixed app drawer search across all installed apps, custom labels, hidden app rules, and the **Open search** gesture."),
                     ReleaseBlock(true, "Fixed icons briefly appearing gray when returning from other apps or using custom icon shapes."),
+                    ReleaseBlock(true, "Fixed startup and profile-loading crashes on stock Android 12–14 devices when running as a user-installed app."),
                     ReleaseBlock(true, "Fixed **Report issue** to open Unbound's GitHub issue creation page directly."),
                 )
             ),
@@ -80,7 +81,7 @@ class About : Activity() {
 
     private fun onVersionTapped() {
         val now = android.os.SystemClock.uptimeMillis()
-        if (now - lastVersionTapAt > 2500L) {
+        if (now - lastVersionTapAt > 3500L) {
             versionTapCount = 0
         }
         lastVersionTapAt = now
@@ -127,7 +128,7 @@ class About : Activity() {
         body.addView(text(version,16,R.color.ub_secondary).apply {
             id = R.id.ub_about_version
             gravity = Gravity.CENTER
-            setPadding(dp(12), dp(2), dp(12), dp(2))
+            setPadding(dp(20), dp(8), dp(20), dp(8))
             setOnClickListener { onVersionTapped() }
         })
         body.addView(text("LineageOS 22.2 · Android 15",14,R.color.ub_secondary).apply {

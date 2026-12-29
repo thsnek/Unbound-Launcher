@@ -17,6 +17,9 @@ public class TitleMatchTest {
             assert TitleMatch.contains("ChatGPT", TitleMatch.normalize(q)) : q;
         }
         assert TitleMatch.contains("INSIDE", TitleMatch.normalize("side"));
+        assert TitleMatch.contains("YouTube\u00A0Music", TitleMatch.normalize("youtube music"));
+        assert TitleMatch.contains("Play  Store", TitleMatch.normalize("play store"));
+        assert TitleMatch.contains("Chat\u200BGPT", TitleMatch.normalize("chatgpt"));
         assert !TitleMatch.contains("Chat", TitleMatch.normalize("Gpt"));
     }
 }

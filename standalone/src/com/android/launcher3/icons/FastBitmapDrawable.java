@@ -317,11 +317,69 @@ public class FastBitmapDrawable extends Drawable implements Drawable.Callback {
         return mBadge;
     }
 
+    public static final int EASTER_EGG_LEVELS = 32;
+    private static final ColorFilter[] sEasterEggFilters = new ColorFilter[EASTER_EGG_LEVELS];
+    protected int mEasterEggLevel = -1;
+
+    public static ColorFilter getEasterEggColorFilter(int level) {
+        int clamped = Math.max(0, Math.min(EASTER_EGG_LEVELS - 1, level));
+        ColorFilter cached = sEasterEggFilters[clamped];
+        if (cached == null) {
+            float t = clamped / (float) (EASTER_EGG_LEVELS - 1);
+            // Monochrome Rec.709 luminance mapped to high-contrast dark (0..51) .. bright (172..255)
+            // while keeping each app icon's original artwork and shape recognizable.
+            float contrast = 0.20f + 0.14f * t;
+            float offset = t * 172f;
+            float r = 0.2126f * contrast;
+            float g = 0.7152f * contrast;
+            float b = 0.0722f * contrast;
+            cached = new ColorMatrixColorFilter(new float[]{
+                    r, g, b, 0f, offset,
+                    r, g, b, 0f, offset,
+                    r, g, b, 0f, offset,
+                    0f, 0f, 0f, 1f, 0f
+            });
+            sEasterEggFilters[clamped] = cached;
+        }
+        return cached;
+    }
+
+    public static int mapEasterEggColor(int color, int level) {
+        int clamped = Math.max(0, Math.min(EASTER_EGG_LEVELS - 1, level));
+        float t = clamped / (float) (EASTER_EGG_LEVELS - 1);
+        float contrast = 0.20f + 0.14f * t;
+        float offset = t * 172f;
+        float lum = 0.2126f * Color.red(color)
+                + 0.7152f * Color.green(color)
+                + 0.0722f * Color.blue(color);
+        int out = Math.max(0, Math.min(255, Math.round(lum * contrast + offset)));
+        return Color.argb(Color.alpha(color), out, out, out);
+    }
+
+    public void setEasterEggBrightness(int level) {
+        int clamped = Math.max(0, Math.min(EASTER_EGG_LEVELS - 1, level));
+        if (mEasterEggLevel != clamped) {
+            mEasterEggLevel = clamped;
+            updateFilter();
+        }
+    }
+
+    public void clearEasterEggBrightness() {
+        if (mEasterEggLevel >= 0) {
+            mEasterEggLevel = -1;
+            updateFilter();
+        }
+    }
+
     /**
      * Updates the paint to reflect the current brightness and saturation.
      */
     protected void updateFilter() {
-        mPaint.setColorFilter(mIsDisabled ? getDisabledColorFilter(mDisabledAlpha) : mColorFilter);
+        if (mEasterEggLevel >= 0) {
+            mPaint.setColorFilter(getEasterEggColorFilter(mEasterEggLevel));
+        } else {
+            mPaint.setColorFilter(mIsDisabled ? getDisabledColorFilter(mDisabledAlpha) : mColorFilter);
+        }
         if (mBadge != null) {
             mBadge.setColorFilter(getColorFilter());
         }

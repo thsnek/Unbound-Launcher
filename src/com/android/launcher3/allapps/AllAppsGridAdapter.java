@@ -155,9 +155,6 @@ public class AllAppsGridAdapter<T extends Context & ActivityContext> extends
          * which should not be counted towards the collection info.
          */
         private int getRowsNotForAccessibility(int adapterPosition) {
-            if (mEasterEggMode) {
-                return 0;
-            }
             List<AdapterItem> items = mApps.getAdapterItems();
             adapterPosition = Math.max(adapterPosition, items.size() - 1);
             int extraRows = 0;
@@ -179,11 +176,6 @@ public class AllAppsGridAdapter<T extends Context & ActivityContext> extends
 
         @Override
         protected int incrementTotalHeight(Adapter adapter, int position, int heightUntilLastPos) {
-            if (mEasterEggMode) {
-                return (mAppsPerRow > 0 && position % mAppsPerRow == 0)
-                        ? (heightUntilLastPos + mEasterEggTilePx)
-                        : heightUntilLastPos;
-            }
             List<AdapterItem> items = mApps.getAdapterItems();
             if (position < 0 || position >= items.size()) {
                 return heightUntilLastPos;
@@ -200,11 +192,9 @@ public class AllAppsGridAdapter<T extends Context & ActivityContext> extends
     public void setAppsPerRow(int appsPerRow) {
         mAppsPerRow = appsPerRow;
         int totalSpans = mAppsPerRow;
-        if (!mEasterEggMode) {
-            for (int itemPerRow : mAdapterProvider.getSupportedItemsPerRowArray()) {
-                if (totalSpans % itemPerRow != 0) {
-                    totalSpans *= itemPerRow;
-                }
+        for (int itemPerRow : mAdapterProvider.getSupportedItemsPerRowArray()) {
+            if (totalSpans % itemPerRow != 0) {
+                totalSpans *= itemPerRow;
             }
         }
         mGridLayoutMgr.setSpanCount(totalSpans);
@@ -223,9 +213,6 @@ public class AllAppsGridAdapter<T extends Context & ActivityContext> extends
         @Override
         public int getSpanSize(int position) {
             int totalSpans = mGridLayoutMgr.getSpanCount();
-            if (mEasterEggMode) {
-                return Math.max(1, totalSpans / Math.max(1, mAppsPerRow));
-            }
             List<AdapterItem> items = mApps.getAdapterItems();
             if (position >= items.size()) {
                 return totalSpans;

@@ -1112,11 +1112,6 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
 
     @Override
     public void onDeviceProfileChanged(DeviceProfile dp) {
-        if (isEasterEggActive()) {
-            mEasterEgg.onConfigurationOrSizeChanged();
-            updateBackgroundVisibility(dp);
-            return;
-        }
         for (AdapterHolder holder : mAH) {
             holder.mAdapter.setAppsPerRow(dp.numShownAllAppsColumns);
             holder.mAppsList.setNumAppsPerRowAllApps(dp.numShownAllAppsColumns);
@@ -1133,6 +1128,13 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
         if (mNavBarScrimPaint.getColor() != navBarScrimColor) {
             mNavBarScrimPaint.setColor(navBarScrimColor);
             invalidate();
+        }
+        if (isEasterEggActive()) {
+            post(() -> {
+                if (mEasterEgg != null) {
+                    mEasterEgg.onConfigurationOrSizeChanged();
+                }
+            });
         }
     }
 
