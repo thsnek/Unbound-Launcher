@@ -1,8 +1,8 @@
 <p><img src="assets/readme-header.svg" width="100%" alt="Unbound Core · Android 12+ · Beta" /></p>
 
-**Unbound Core is a replacement home screen for Android.** It brings Trebuchet, the launcher that comes with LineageOS, to your phone without requiring you to install LineageOS.
+**Unbound Core** is a standalone port of Trebuchet, the default launcher in LineageOS 22.2. It runs on Android 12 and newer without root or a custom ROM.
 
-Once you set Core as your home app, pressing Home takes you to a screen you can arrange with shortcuts, folders and widgets. Swipe up to search all your apps. Long-press an empty spot to lock the layout, change app suggestions or hide apps.
+Core keeps Trebuchet’s home screen, app drawer and settings intact. The main changes let it run outside LineageOS and receive updates directly from GitHub.
 
 <p align="center">
   <a href="https://github.com/thsnek/Unbound-Launcher/releases/latest"><img src="assets/get-unbound.svg" width="46%" alt="Download Unbound" /></a>
@@ -10,13 +10,21 @@ Once you set Core as your home app, pressing Home takes you to a screen you can 
   <a href="https://github.com/thsnek/Unbound-Launcher/releases/tag/core-v0.1.1"><img src="assets/get-core.svg" width="46%" alt="Download Unbound Core" /></a>
 </p>
 
-## Choosing an edition
+<p align="center">
+  <img src="assets/screenshots/welcome.png" width="30%" alt="Set Unbound Core as the default launcher" />
+  &nbsp;
+  <img src="assets/screenshots/home.jpg" width="30%" alt="Core home screen with a folder and five apps in the dock" />
+  &nbsp;
+  <img src="assets/screenshots/settings.jpg" width="30%" alt="Home settings for layout, notifications and hidden apps" />
+</p>
 
-[**Unbound**](https://github.com/thsnek/Unbound-Launcher/tree/lineage-22.2) lets you change the grid, apply icon packs and assign actions to swipes and double-taps. You can back up your layout locally and restore it later.
+## Unbound and Unbound Core
 
-[**Unbound Core**](https://github.com/thsnek/Unbound-Launcher/tree/core) keeps Trebuchet’s original layout and settings, including **Hidden &amp; Protected apps**. If you miss the home screen you had on LineageOS, start here.
+[**Unbound**](https://github.com/thsnek/Unbound-Launcher/tree/lineage-22.2) adds icon packs, custom gestures and local backups for layouts and settings. Its redesigned Home settings include a search bar and separate controls for dock size, icon spacing and app drawer opacity.
 
-Both editions can stay installed alongside your current launcher. To switch back, search for **Home app** in Android’s settings and select your previous launcher.
+[**Unbound Core**](https://github.com/thsnek/Unbound-Launcher/tree/core) follows Trebuchet’s original design. It keeps the compact settings list from LineageOS, including app suggestions, layout locking and **Hidden &amp; Protected apps**.
+
+The two editions have separate package names and update independently, so you can install both on the same device.
 
 ## Install Unbound Core
 
