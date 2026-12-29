@@ -1,11 +1,13 @@
 <p><img src="assets/readme-header.svg" width="100%" alt="Unbound Core · Android 12+ · Beta" /></p>
 
-Both editions bring Trebuchet, the LineageOS launcher, to Android 12 and newer. You can install them like any other app.
+**Unbound Core is a replacement home screen for Android.** It brings Trebuchet, the launcher that comes with LineageOS, to your phone without requiring you to install LineageOS.
+
+Once you set Core as your home app, pressing Home takes you to a screen you can arrange with shortcuts, folders and widgets. Swipe up to search all your apps. Long-press an empty spot to lock the layout, change app suggestions or hide apps.
 
 <p align="center">
   <a href="https://github.com/thsnek/Unbound-Launcher/releases/latest"><img src="assets/get-unbound.svg" width="46%" alt="Download Unbound" /></a>
   &nbsp;
-  <a href="https://github.com/thsnek/Unbound-Launcher/releases?q=core-v"><img src="assets/get-core.svg" width="46%" alt="Download Unbound Core" /></a>
+  <a href="https://github.com/thsnek/Unbound-Launcher/releases/tag/core-v0.1.1"><img src="assets/get-core.svg" width="46%" alt="Download Unbound Core" /></a>
 </p>
 
 ## Choosing an edition
@@ -14,12 +16,13 @@ Both editions bring Trebuchet, the LineageOS launcher, to Android 12 and newer. 
 
 [**Unbound Core**](https://github.com/thsnek/Unbound-Launcher/tree/core) keeps Trebuchet’s original layout and settings, including **Hidden &amp; Protected apps**. If you miss the home screen you had on LineageOS, start here.
 
-You can keep both installed. To switch, open Android’s settings and search for **Home app**.
+Both editions can stay installed alongside your current launcher. To switch back, search for **Home app** in Android’s settings and select your previous launcher.
 
 ## Install Unbound Core
 
-1. Open [Core releases](https://github.com/thsnek/Unbound-Launcher/releases?q=core-v) and choose the newest **Unbound Core** entry. Under **Assets**, download the APK that starts with `Unbound-Core-`.
-2. Install the APK, open **Unbound Core** and select it as your default home app.
+1. Open [Unbound Core 0.1.1](https://github.com/thsnek/Unbound-Launcher/releases/tag/core-v0.1.1) and download `Unbound-Core-0.1.1-2.apk` under **Assets**.
+2. Install the APK and open **Unbound Core**.
+3. Tap **Set as default launcher** and choose **Unbound Core**.
 
 You don’t need root or an account. Unbound Core has no ads, analytics or tracking.
 
