@@ -113,11 +113,12 @@ public class PreferenceHighlighter extends ItemDecoration implements Runnable {
 
         View view = holder.itemView;
         mPaint.setColor(mHighlightColor);
-        mDrawRect.set(0, view.getY(), parent.getWidth(), view.getY() + view.getHeight());
+        mDrawRect.set(view.getLeft(), view.getY(), view.getRight(), view.getY() + view.getHeight());
         if (mPreference instanceof HighlightDelegate) {
             ((HighlightDelegate) mPreference).offsetHighlight(view, mDrawRect);
         }
-        c.drawRect(mDrawRect, mPaint);
+        float radius = 16 * view.getResources().getDisplayMetrics().density;
+        c.drawRoundRect(mDrawRect, radius, radius, mPaint);
     }
 
     private void removeHighlight() {

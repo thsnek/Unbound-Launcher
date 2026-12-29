@@ -27,7 +27,7 @@ import static com.android.launcher3.model.data.ItemInfoWithIcon.FLAG_DISABLED_SU
 import static com.android.launcher3.util.Executors.MAIN_EXECUTOR;
 import static com.android.launcher3.util.Executors.UI_HELPER_EXECUTOR;
 
-import android.app.AlertDialog;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -257,7 +257,7 @@ public class ItemClickHandler {
             siFuture.thenAcceptAsync(marketLaunchAction, MAIN_EXECUTOR);
             return;
         }
-        new AlertDialog.Builder(launcher)
+        new MaterialAlertDialogBuilder(new android.view.ContextThemeWrapper(launcher, R.style.HomeSettings_Theme))
                 .setTitle(R.string.abandoned_promises_title)
                 .setMessage(R.string.abandoned_promise_explanation)
                 .setPositiveButton(R.string.abandoned_search,
@@ -322,7 +322,7 @@ public class ItemClickHandler {
                     return false;
                 }
 
-                new AlertDialog.Builder(context)
+                new MaterialAlertDialogBuilder(new android.view.ContextThemeWrapper(context, R.style.HomeSettings_Theme))
                         .setTitle(R.string.dialog_update_title)
                         .setMessage(R.string.dialog_update_message)
                         .setPositiveButton(R.string.dialog_update, (d, i) -> {

@@ -1,0 +1,6 @@
+<resources>
+    <item type="id" name="ub_heading" />
+    <string name="ub_service">Unbound gestures</string>
+    <string name="ub_service_info">Lets your chosen Home gestures lock the screen or open notifications. Unbound does not read screen content.</string>
+    <string name="unbound_report">Unbound %1$s on Android %2$s\nSteps to reproduce\n\nExpected result\n\nActual result\n</string>
+</resources>

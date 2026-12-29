@@ -39,7 +39,7 @@ object LauncherComponentProvider {
 
         // Create a new component
         return Holder(
-                DaggerLauncherAppComponent.builder().appContext(app).build()
+                LauncherApplication.newComponentBuilder().appContext(app).build()
                     as LauncherAppComponent,
                 existingFilter,
             )

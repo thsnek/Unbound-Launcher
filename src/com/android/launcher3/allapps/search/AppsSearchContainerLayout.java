@@ -173,7 +173,7 @@ public class AppsSearchContainerLayout extends ExtendedEditText
 
     @Override
     public void onSearchResult(String query, ArrayList<AdapterItem> items) {
-        if (query.equalsIgnoreCase(getContext().getString(R.string.private_space_label))) {
+        if (com.android.launcher3.Flags.enablePrivateSpace() && query.equalsIgnoreCase(getContext().getString(R.string.private_space_label))) {
             privateSpaceQuery();
             return;
         }

@@ -294,8 +294,17 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
         }
 
 
+        boolean drawer = mDisplay == DISPLAY_ALL_APPS || mDisplay == DISPLAY_PREDICTION_ROW
+                || mDisplay == DISPLAY_SEARCH_RESULT_APP_ROW;
+        if (drawer || mDisplay == DISPLAY_WORKSPACE) {
+            String prefix = drawer ? "drawer" : "home";
+            setTextSize(TypedValue.COMPLEX_UNIT_PX,
+                    getTextSize() * prefs.getInt("ub_" + prefix + "_text", 100) / 100f);
+        }
         mIconSize = a.getDimensionPixelSize(R.styleable.BubbleTextView_iconSizeOverride,
-                defaultIconSize);
+                drawer || mDisplay == DISPLAY_WORKSPACE
+                        ? defaultIconSize * prefs.getInt(drawer ? "ub_drawer_icon" : "ub_home_icon", 100) / 100
+                        : defaultIconSize);
         a.recycle();
 
         mRunningAppIndicatorWidth =
@@ -492,7 +501,7 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
         if (mSkipUserBadge) {
             flags |= FLAG_SKIP_USER_BADGE;
         }
-        FastBitmapDrawable iconDrawable = info.newIcon(getContext(), flags);
+        FastBitmapDrawable iconDrawable = Custom.icon(this, info, info.newIcon(getContext(), flags));
         mDotParams.appColor = iconDrawable.getIconColor();
         mDotParams.dotColor = Themes.getAttrColor(getContext(), R.attr.notificationDotColor);
         setIcon(iconDrawable);
@@ -522,7 +531,7 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
     @UiThread
     public void applyLabel(ItemInfo info) {
         if (mShouldShowLabel) {
-            CharSequence label = info.title;
+            CharSequence label = Custom.label(getContext(), info);
             if (label != null) {
                 mLastOriginalText = label;
                 mLastModifiedText = mLastOriginalText;

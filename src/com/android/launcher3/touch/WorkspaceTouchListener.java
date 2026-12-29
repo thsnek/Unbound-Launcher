@@ -85,6 +85,18 @@ public class WorkspaceTouchListener extends GestureDetector.SimpleOnGestureListe
     }
 
     @Override
+    public boolean onDoubleTap(MotionEvent e) {
+        return canHandleLongPress() && com.android.launcher3.Gestures.run(mLauncher, "ub_double");
+    }
+
+    @Override
+    public boolean onFling(MotionEvent start, MotionEvent end, float vx, float vy) {
+        if (start == null || !canHandleLongPress() || Math.abs(vy) < 1.5f * Math.abs(vx)
+                || Math.abs(end.getY() - start.getY()) < mTouchSlop * 3) return false;
+        return com.android.launcher3.Gestures.run(mLauncher, vy > 0 ? "ub_down" : "ub_up");
+    }
+
+    @Override
     public boolean onTouch(View view, MotionEvent ev) {
         mGestureDetector.onTouchEvent(ev);
 

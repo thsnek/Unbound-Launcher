@@ -25,6 +25,7 @@ import android.os.UserManager;
 import androidx.annotation.AnyThread;
 
 import com.android.launcher3.LauncherAppState;
+import com.android.launcher3.TitleMatch;
 import com.android.launcher3.allapps.BaseAllAppsAdapter.AdapterItem;
 import com.android.launcher3.model.data.AppInfo;
 import com.android.launcher3.search.SearchAlgorithm;
@@ -39,7 +40,7 @@ import java.util.List;
  */
 public class DefaultAppSearchAlgorithm implements SearchAlgorithm<AdapterItem> {
 
-    private static final int MAX_RESULTS_COUNT = 5;
+    private volatile long generation;
 
     private final LauncherAppState mAppState;
     private final Handler mResultHandler;
@@ -57,6 +58,7 @@ public class DefaultAppSearchAlgorithm implements SearchAlgorithm<AdapterItem> {
 
     @Override
     public void cancel(boolean interruptActiveRequests) {
+        generation++;
         if (interruptActiveRequests) {
             mResultHandler.removeCallbacksAndMessages(null);
         }
@@ -64,13 +66,17 @@ public class DefaultAppSearchAlgorithm implements SearchAlgorithm<AdapterItem> {
 
     @Override
     public void doSearch(String query, SearchCallback<AdapterItem> callback) {
+        long request = ++generation;
         mAppState.getModel().enqueueModelUpdateTask((taskController, dataModel, apps) ->  {
+            if (request != generation) return;
             ArrayList<AdapterItem> result = getTitleMatchResult(mAppState.getContext(), apps.data,
                     query);
             if (mAddNoResultsMessage && result.isEmpty()) {
                 result.add(getEmptyMessageAdapterItem(query));
             }
-            mResultHandler.post(() -> callback.onSearchResult(query, result));
+            mResultHandler.post(() -> {
+                if (request == generation) callback.onSearchResult(query, result);
+            });
         });
     }
 
@@ -89,24 +95,24 @@ public class DefaultAppSearchAlgorithm implements SearchAlgorithm<AdapterItem> {
     @AnyThread
     public static ArrayList<AdapterItem> getTitleMatchResult(Context context, List<AppInfo> apps,
             String query) {
-        // Do an intersection of the words in the query and each title, and filter out all the
-        // apps that don't match all of the words in the query.
-        final String queryTextLower = query.toLowerCase();
+        final String queryTextLower = TitleMatch.normalize(query);
+        // AllAppsList already applies HiddenAppsFilter. Query quiet mode once per profile.
+        var quiet = new java.util.HashMap<android.os.UserHandle, Boolean>();
         final ArrayList<AdapterItem> result = new ArrayList<>();
         StringMatcherUtility.StringMatcher matcher =
                 StringMatcherUtility.StringMatcher.getInstance();
 
-        int resultCount = 0;
         int total = apps.size();
-        UserManager userManager = UserManager.get(context);
-        for (int i = 0; i < total && resultCount < MAX_RESULTS_COUNT; i++) {
+        UserManager userManager = context.getSystemService(UserManager.class);
+        for (int i = 0; i < total; i++) {
             AppInfo info = apps.get(i);
-            if (userManager.isQuietModeEnabled(info.user)) {
+            if (quiet.computeIfAbsent(info.user, userManager::isQuietModeEnabled)) {
                 continue;
             }
-            if (StringMatcherUtility.matches(queryTextLower, info.title.toString(), matcher)) {
+            String label = com.android.launcher3.Custom.label(context, info).toString();
+            if (TitleMatch.contains(label, queryTextLower)
+                    || StringMatcherUtility.matches(queryTextLower, label, matcher)) {
                 result.add(AdapterItem.asApp(info));
-                resultCount++;
             }
         }
         return result;

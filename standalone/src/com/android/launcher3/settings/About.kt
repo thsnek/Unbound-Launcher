@@ -1,0 +1,135 @@
+package com.android.launcher3.settings
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.view.Gravity
+import android.widget.*
+import com.android.launcher3.Custom
+import com.android.launcher3.R
+
+internal fun Context.dp(n: Int) = (n * resources.displayMetrics.density + .5f).toInt()
+internal fun Context.group(first: Boolean, last: Boolean) = GradientDrawable().apply {
+    setColor(getColor(R.color.ub_group))
+    val t = dp(if (first) 24 else 5).toFloat()
+    val b = dp(if (last) 24 else 5).toFloat()
+    cornerRadii = floatArrayOf(t,t,t,t,b,b,b,b)
+}
+
+class About : Activity() {
+    private val source = "https://github.com/thsnek/android_packages_apps_Trebuchet"
+    private val version by lazy { packageManager.getPackageInfo(packageName, 0).versionName.orEmpty() }
+    override fun attachBaseContext(base: Context) = super.attachBaseContext(Custom.themed(base))
+    private fun text(label: String, size: Int, color: Int = R.color.ub_text) = TextView(this).apply {
+        text = label
+        textSize = size.toFloat()
+        setTextColor(getColor(color))
+    }
+    private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    private fun open(intent: Intent) {
+        try { startActivity(intent) }
+        catch (_: RuntimeException) { Toast.makeText(this, R.string.activity_not_found, Toast.LENGTH_SHORT).show() }
+    }
+    private fun page(title: String) = open(Intent(this, About::class.java).putExtra("page", title))
+    private fun link(url: String) = open(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    private fun license(id: Int) = resources.openRawResource(id).bufferedReader().use { it.readText() }
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        val heading = intent.getStringExtra("page") ?: "About"
+        title = heading
+        val body = Chrome.page(this)
+        if (heading == "Changelog") {
+            body.addView(text("Unbound $version · Beta",22))
+            body.addView(text("A standalone fork of LineageOS Trebuchet for regular Android devices. This first public beta needs testing across devices.",16,R.color.ub_secondary).apply {
+                setPadding(0,dp(8),0,dp(12))
+            })
+            fun changes(title: String, vararg lines: String) {
+                body.addView(text(title,16,R.color.ub_accent).apply { setPadding(dp(12),dp(14),0,dp(10)) })
+                lines.forEachIndexed { i,line ->
+                    body.addView(text(line,16).apply {
+                        background = group(i==0,i==lines.lastIndex)
+                        setPadding(dp(16),dp(14),dp(16),dp(14))
+                    },LinearLayout.LayoutParams(-1,-2).apply { bottomMargin = dp(3) })
+                }
+            }
+            changes("New features", "Customize icons, labels, grids and the dock.",
+                "Assign gestures to open search, launch apps or lock the screen.",
+                "Export and restore layouts with the Android file picker.",
+                "Check GitHub Releases for signed updates.")
+            changes("Improvements","Search Home settings and jump to a control.",
+                "Settings follow wallpaper colors in light and dark modes.")
+            changes("Bug fixes","App search matches text anywhere in a name without a five-result limit.",
+                "About shortcuts use rounded, theme-colored feedback.")
+            return
+        }
+        if (heading == "Licenses") {
+            val value = "Brand marks via Simple Icons v13 (CC0). Trademarks belong to their owners.\n\n" +
+                    "Trebuchet · AOSP · AndroidX · Material Components · Dagger · Kotlin\n\n" +
+                    license(R.raw.apache) + "\nProtocol Buffers\n\n" + license(R.raw.protobuf)
+            body.addView(text(value, 16).apply { setTextIsSelectable(true) })
+            return
+        }
+        body.addView(ImageView(this).apply { setImageResource(R.mipmap.unbound) },
+            LinearLayout.LayoutParams(dp(92),dp(92)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        body.addView(text(getString(R.string.derived_app_name), 25).apply {
+            gravity = Gravity.CENTER
+            setPadding(0,dp(12),0,0)
+        })
+        body.addView(text(version,16,R.color.ub_secondary).apply { gravity = Gravity.CENTER })
+        body.addView(text("LineageOS 22.2 · Android 15",14,R.color.ub_secondary).apply {
+            gravity = Gravity.CENTER
+            setPadding(0,dp(4),0,dp(12))
+        })
+        body.addView(com.google.android.material.button.MaterialButton(this).apply {
+            text = "Check for updates"
+            setOnClickListener { open(Intent(this@About,Updates::class.java)) }
+        },LinearLayout.LayoutParams(-2,-2).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        val shortcuts = LinearLayout(this).apply { setPadding(0,dp(22),0,dp(24)) }
+        body.addView(shortcuts)
+        fun shortcut(name: String, icon: Int, action: () -> Unit) {
+            shortcuts.addView(text(name,12).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                setCompoundDrawablesRelativeWithIntrinsicBounds(0,icon,0,0)
+                compoundDrawablePadding = dp(8)
+                setPadding(0,dp(10),0,dp(10))
+                background = feedback(group(true,true).apply { setColor(0) })
+                setOnClickListener { action() }
+            }, LinearLayout.LayoutParams(0,-2,1f))
+        }
+        shortcut("Changelog", R.drawable.ub_changes) { page("Changelog") }
+        shortcut("GitHub", R.drawable.ub_github) { link(source) }
+        shortcut("Report issue", R.drawable.ub_issue) {
+            open(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, getString(R.string.unbound_report, version, android.os.Build.VERSION.RELEASE)), "Report issue"))
+        }
+        shortcut("Licenses", R.drawable.ub_licenses) { page("Licenses") }
+        fun section(name: String) = body.addView(text(name,15,R.color.ub_accent).apply {
+            setPadding(dp(12),dp(12),0,dp(10))
+        })
+        fun credit(name: String, detail: String, url: String, first: Boolean, last: Boolean, icon: Int) {
+            val row = LinearLayout(this).apply {
+                background = if (url.isEmpty()) group(first,last) else feedback(group(first,last))
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16),dp(14),dp(16),dp(14))
+                if (url.isNotEmpty()) setOnClickListener { link(url) }
+            }
+            row.addView(ImageView(this).apply { setImageResource(icon) },dp(36),dp(36))
+            row.addView(column().apply {
+                setPadding(dp(14),0,0,0)
+                addView(text(name,17))
+                addView(text(detail,14,R.color.ub_secondary))
+            })
+            body.addView(row,LinearLayout.LayoutParams(-1,-2).apply { bottomMargin = dp(3) })
+        }
+        section("Project")
+        credit("Unbound developer","Creator and maintainer","",true,true,R.mipmap.unbound)
+        section("Upstream")
+        credit("LineageOS","Launcher platform","https://lineageos.org/",true,false,R.drawable.ub_lineageos)
+        credit("Trebuchet","Upstream launcher","https://github.com/LineageOS/android_packages_apps_Trebuchet",false,false,R.drawable.ub_home)
+        credit("Android Open Source Project","Launcher3 and SystemUI","https://source.android.com/",false,true,R.drawable.ub_android)
+    }
+}

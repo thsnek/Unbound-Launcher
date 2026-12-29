@@ -175,6 +175,7 @@ public class AllAppsList {
             return null;
         }
         AppInfo promiseAppInfo = new AppInfo(installInfo);
+        if (!mAppFilter.shouldShowApp(promiseAppInfo.componentName)) return null;
 
         if (loadIcon) {
             mIconCache.getTitleAndIcon(promiseAppInfo, promiseAppInfo.usingLowResIcon());

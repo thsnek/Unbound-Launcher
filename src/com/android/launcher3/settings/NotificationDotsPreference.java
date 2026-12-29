@@ -19,7 +19,7 @@ import static com.android.launcher3.settings.SettingsActivity.EXTRA_FRAGMENT_HIG
 import static com.android.launcher3.util.Executors.MAIN_EXECUTOR;
 import static com.android.launcher3.util.SettingsCache.NOTIFICATION_BADGING_URI;
 
-import android.app.AlertDialog;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import android.app.Dialog;
 import android.content.ComponentName;
 import android.content.Context;
@@ -157,7 +157,7 @@ public class NotificationDotsPreference extends Preference
             final Context context = getActivity();
             String msg = context.getString(R.string.msg_missing_notification_access,
                     context.getString(R.string.derived_app_name));
-            return new AlertDialog.Builder(context)
+            return new MaterialAlertDialogBuilder(context)
                     .setTitle(R.string.title_missing_notification_access)
                     .setMessage(msg)
                     .setNegativeButton(android.R.string.cancel, null)
@@ -175,7 +175,15 @@ public class NotificationDotsPreference extends Preference
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     .putExtra(EXTRA_FRAGMENT_HIGHLIGHT_KEY, cn.flattenToString())
                     .putExtra(EXTRA_SHOW_FRAGMENT_ARGS, showFragmentArgs);
-            getActivity().startActivity(intent);
+            try {
+                startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+                        .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME, cn.flattenToString()));
+            } catch (RuntimeException unavailable) {
+                try { startActivity(intent); } catch (RuntimeException ignored) {
+                    android.widget.Toast.makeText(requireContext(), R.string.activity_not_found,
+                            android.widget.Toast.LENGTH_LONG).show();
+                }
+            }
         }
     }
 }

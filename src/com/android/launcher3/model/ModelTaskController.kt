@@ -54,7 +54,7 @@ class ModelTaskController(
     fun bindUpdatedWorkspaceItems(allUpdates: List<WorkspaceItemInfo>) {
         // Bind workspace items
         val workspaceUpdates =
-            allUpdates.stream().filter { info -> info.id != ItemInfo.NO_ID }.toList()
+            allUpdates.filter { info -> info.id != ItemInfo.NO_ID }
         if (workspaceUpdates.isNotEmpty()) {
             scheduleCallbackTask { it.bindWorkspaceItemsChanged(workspaceUpdates) }
         }

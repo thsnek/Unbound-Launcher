@@ -203,6 +203,11 @@ public abstract class BaseActivity extends Activity implements ActivityContext {
     }
 
     @Override
+    protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(com.android.launcher3.Custom.themed(base));
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         registerBackDispatcher();
