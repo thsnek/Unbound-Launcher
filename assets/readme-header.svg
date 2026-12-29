@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="320" viewBox="0 0 1120 320">
+<title>Unbound Core for Android 12 and up, beta</title>
+<defs><clipPath id="bounds"><rect width="1120" height="320" rx="28"/></clipPath></defs>
+<g clip-path="url(#bounds)">
+<rect width="1120" height="320" fill="#171620"/>
+<g transform="translate(903 160) rotate(-32)" fill="none" stroke="#eeeaff" stroke-width="3">
+<path d="M-32 -50 H-65 A50 50 0 0 0 -65 50 H-32" stroke-opacity="0.750"/><path d="M32 -50 H65 A50 50 0 0 1 65 50 H32" stroke="#c4c9d4" stroke-opacity="1.000"/>
+<path d="M-32 -58 H-65 A58 58 0 0 0 -65 58 H-32" stroke-opacity="0.715"/><path d="M32 -58 H65 A58 58 0 0 1 65 58 H32" stroke="#c4c9d4" stroke-opacity="0.956"/>
+<path d="M-32 -66 H-65 A66 66 0 0 0 -65 66 H-32" stroke-opacity="0.680"/><path d="M32 -66 H65 A66 66 0 0 1 65 66 H32" stroke="#c4c9d4" stroke-opacity="0.912"/>
+<path d="M-32 -74 H-65 A74 74 0 0 0 -65 74 H-32" stroke-opacity="0.645"/><path d="M32 -74 H65 A74 74 0 0 1 65 74 H32" stroke="#c4c9d4" stroke-opacity="0.868"/>
+<path d="M-32 -82 H-65 A82 82 0 0 0 -65 82 H-32" stroke-opacity="0.610"/><path d="M32 -82 H65 A82 82 0 0 1 65 82 H32" stroke="#c4c9d4" stroke-opacity="0.824"/>
+<path d="M-32 -90 H-65 A90 90 0 0 0 -65 90 H-32" stroke-opacity="0.575"/><path d="M32 -90 H65 A90 90 0 0 1 65 90 H32" stroke="#c4c9d4" stroke-opacity="0.780"/>
+<path d="M-32 -98 H-65 A98 98 0 0 0 -65 98 H-32" stroke-opacity="0.540"/><path d="M32 -98 H65 A98 98 0 0 1 65 98 H32" stroke="#c4c9d4" stroke-opacity="0.736"/>
+<path d="M-32 -106 H-65 A106 106 0 0 0 -65 106 H-32" stroke-opacity="0.505"/><path d="M32 -106 H65 A106 106 0 0 1 65 106 H32" stroke="#c4c9d4" stroke-opacity="0.692"/>
+<path d="M-32 -114 H-65 A114 114 0 0 0 -65 114 H-32" stroke-opacity="0.470"/><path d="M32 -114 H65 A114 114 0 0 1 65 114 H32" stroke="#c4c9d4" stroke-opacity="0.648"/>
+<path d="M-32 -122 H-65 A122 122 0 0 0 -65 122 H-32" stroke-opacity="0.435"/><path d="M32 -122 H65 A122 122 0 0 1 65 122 H32" stroke="#c4c9d4" stroke-opacity="0.604"/>
+<path d="M-32 -130 H-65 A130 130 0 0 0 -65 130 H-32" stroke-opacity="0.400"/><path d="M32 -130 H65 A130 130 0 0 1 65 130 H32" stroke="#c4c9d4" stroke-opacity="0.560"/>
+<path d="M-32 -138 H-65 A138 138 0 0 0 -65 138 H-32" stroke-opacity="0.365"/><path d="M32 -138 H65 A138 138 0 0 1 65 138 H32" stroke="#c4c9d4" stroke-opacity="0.516"/>
+<path d="M-32 -146 H-65 A146 146 0 0 0 -65 146 H-32" stroke-opacity="0.330"/><path d="M32 -146 H65 A146 146 0 0 1 65 146 H32" stroke="#c4c9d4" stroke-opacity="0.472"/>
+<path d="M-32 -154 H-65 A154 154 0 0 0 -65 154 H-32" stroke-opacity="0.295"/><path d="M32 -154 H65 A154 154 0 0 1 65 154 H32" stroke="#c4c9d4" stroke-opacity="0.428"/>
+<path d="M-32 -162 H-65 A162 162 0 0 0 -65 162 H-32" stroke-opacity="0.260"/><path d="M32 -162 H65 A162 162 0 0 1 65 162 H32" stroke="#c4c9d4" stroke-opacity="0.384"/>
+<path d="M-32 -170 H-65 A170 170 0 0 0 -65 170 H-32" stroke-opacity="0.225"/><path d="M32 -170 H65 A170 170 0 0 1 65 170 H32" stroke="#c4c9d4" stroke-opacity="0.340"/>
+<path d="M-32 -178 H-65 A178 178 0 0 0 -65 178 H-32" stroke-opacity="0.190"/><path d="M32 -178 H65 A178 178 0 0 1 65 178 H32" stroke="#c4c9d4" stroke-opacity="0.296"/>
+<path d="M-32 -186 H-65 A186 186 0 0 0 -65 186 H-32" stroke-opacity="0.155"/><path d="M32 -186 H65 A186 186 0 0 1 65 186 H32" stroke="#c4c9d4" stroke-opacity="0.252"/>
+<path d="M-32 -194 H-65 A194 194 0 0 0 -65 194 H-32" stroke-opacity="0.120"/><path d="M32 -194 H65 A194 194 0 0 1 65 194 H32" stroke="#c4c9d4" stroke-opacity="0.208"/>
+<path d="M-32 -202 H-65 A202 202 0 0 0 -65 202 H-32" stroke-opacity="0.085"/><path d="M32 -202 H65 A202 202 0 0 1 65 202 H32" stroke="#c4c9d4" stroke-opacity="0.164"/>
+<path d="M-32 -210 H-65 A210 210 0 0 0 -65 210 H-32" stroke-opacity="0.050"/><path d="M32 -210 H65 A210 210 0 0 1 65 210 H32" stroke="#c4c9d4" stroke-opacity="0.120"/>
+</g>
+<g font-family="Arial, sans-serif">
+<text x="58" y="178" fill="#faf9ff" font-size="85" font-weight="bold" letter-spacing="-4">Unbound Core</text>
+<text x="64" y="242" fill="#c4c9d4" font-size="34" letter-spacing="1">Android 12+  ·  Beta</text>
+</g></g></svg>
