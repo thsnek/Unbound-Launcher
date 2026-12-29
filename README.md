@@ -15,10 +15,9 @@ A standalone Android launcher based on LineageOS Trebuchet, with more customizat
 > Unbound is still in beta, so expect some bugs and changes between releases. If you run into any issues, please report them on GitHub.
 
 <p align="center">
-  <img src="assets/screenshots/welcome.png" width="22%" alt="Welcome screen" />
-  <img src="assets/screenshots/drawer.png" width="22%" alt="App drawer" />
-  <img src="assets/screenshots/search.png" width="22%" alt="App search" />
-  <img src="assets/screenshots/settings.png" width="22%" alt="Home settings" />
+  <img src="assets/screenshots/welcome.jpg" width="28%" alt="Welcome screen" />
+  <img src="assets/screenshots/home.jpg" width="28%" alt="Home screen" />
+  <img src="assets/screenshots/settings.jpg" width="28%" alt="Home settings" />
 </p>
 
 ## Features
