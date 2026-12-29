@@ -5,9 +5,9 @@
 Core keeps Trebuchet’s home screen, app drawer and settings intact. The main changes let it run outside LineageOS and receive updates directly from GitHub.
 
 <p align="center">
-  <a href="https://github.com/thsnek/Unbound-Launcher/releases/latest"><img src="assets/get-unbound.svg" width="46%" alt="Download Unbound" /></a>
-  &nbsp;
   <a href="https://github.com/thsnek/Unbound-Launcher/releases/tag/core-v0.1.1"><img src="assets/get-core.svg" width="46%" alt="Download Unbound Core" /></a>
+  &nbsp;
+  <a href="https://github.com/thsnek/Unbound-Launcher/releases/latest"><img src="assets/get-unbound.svg" width="46%" alt="Download Unbound" /></a>
 </p>
 
 <p align="center">
