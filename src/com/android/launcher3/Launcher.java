@@ -610,12 +610,18 @@ public class Launcher extends StatefulActivity<LauncherState>
         maybeHandleEasterEggIntent(getIntent());
     }
 
+    private boolean mOpeningMovie;
+
     private boolean maybeHandleEasterEggIntent(Intent intent) {
         if (intent != null && intent.getBooleanExtra(
                 com.android.launcher3.allapps.DrawerEasterEgg.EXTRA_TRIGGER, false)) {
             intent.removeExtra(com.android.launcher3.allapps.DrawerEasterEgg.EXTRA_TRIGGER);
+            if (!com.android.launcher3.allapps.DrawerEasterEgg.takeTrigger()
+                    || mAppsView == null || mAppsView.isEasterEggActive()) return true;
             AbstractFloatingView.closeAllOpenViews(this);
+            mOpeningMovie = true;
             mStateManager.goToState(ALL_APPS, false);
+            mOpeningMovie = false;
             if (mAppsView != null) {
                 mAppsView.post(() -> {
                     if (isInState(ALL_APPS)) {
@@ -1249,6 +1255,9 @@ public class Launcher extends StatefulActivity<LauncherState>
 
     @Override
     public void onStateSetStart(LauncherState state) {
+        if (state != ALL_APPS && mAppsView != null && mAppsView.isEasterEggActive()) {
+            mAppsView.stopEasterEgg();
+        }
         super.onStateSetStart(state);
         if (mDeferOverlayCallbacks) {
             scheduleDeferredCheck();
@@ -1321,6 +1330,7 @@ public class Launcher extends StatefulActivity<LauncherState>
             getAllAppsExitEvent().ifPresent(getStatsLogManager().logger()::log);
             mAllAppsSessionLogId = null;
         } else if (ALL_APPS.equals(state)
+                && !mOpeningMovie && !getAppsView().isEasterEggActive()
                 && mSharedPrefs.getBoolean("ub_search", true)
                 && mSharedPrefs.getBoolean(KEY_DRAWER_OPEN_KEYBOARD, false)) {
             getAppsView().getSearchUiManager().focusSearchField();
@@ -1721,7 +1731,8 @@ public class Launcher extends StatefulActivity<LauncherState>
         }
 
         boolean isActionMain = Intent.ACTION_MAIN.equals(intent.getAction());
-        if (isActionMain && mAppsView != null && mAppsView.isEasterEggActive()
+        if (isActionMain && intent.hasCategory(Intent.CATEGORY_HOME)
+                && mAppsView != null && mAppsView.isEasterEggActive()
                 && mAppsView.onHomeActionDuringEasterEgg()) {
             TraceHelper.INSTANCE.endSection();
             return;
@@ -2182,6 +2193,8 @@ public class Launcher extends StatefulActivity<LauncherState>
 
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (com.android.launcher3.allapps.DrawerEasterEgg.guard(ev)) return true;
+        if (mAppsView != null && mAppsView.isEasterEggActive()) mAppsView.onDrawerMovieTouch(ev);
         switch (ev.getAction()) {
             case MotionEvent.ACTION_DOWN:
                 mTouchInProgress = true;

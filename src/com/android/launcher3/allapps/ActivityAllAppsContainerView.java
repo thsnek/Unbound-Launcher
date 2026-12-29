@@ -415,6 +415,10 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
         return mEasterEgg.start();
     }
 
+    public void onDrawerMovieTouch(MotionEvent event) {
+        if (mEasterEgg != null) mEasterEgg.onTouch(event);
+    }
+
     public void stopEasterEgg() {
         if (mEasterEgg != null && mEasterEgg.isActive()) {
             mEasterEgg.stop();

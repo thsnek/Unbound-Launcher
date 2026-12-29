@@ -40,53 +40,38 @@ class About : Activity() {
 
     private fun installedChangelog(): ReleaseNotesDoc = ReleaseNotesDoc(
         headline = "Unbound $version",
-        intro = listOf("Reliability, icon loading performance, setup polish, and updater improvements for Unbound."),
-        sections = listOf(
-            ReleaseSection(
-                "New features",
-                listOf(
-                    ReleaseBlock(true, "Added a **welcome setup screen** when opening Unbound while another launcher is active, using Android's native default home picker."),
-                    ReleaseBlock(true, "Added a **Set as default launcher** option in Home settings whenever Unbound is not currently your default launcher."),
-                    ReleaseBlock(true, "Added standard Android **Open** entry support after APK installation and from app info or other launchers."),
-                )
-            ),
-            ReleaseSection(
-                "Improvements",
-                listOf(
-                    ReleaseBlock(true, "Reuses valid cached icons immediately when returning to the launcher for faster drawer loading and smoother resumes."),
-                    ReleaseBlock(true, "Applies single-app icon, label, and icon pack changes in place without rebuilding the entire workspace."),
-                    ReleaseBlock(true, "Redesigned updater release notes and the changelog with formatted Markdown sections and Material 3 Expressive styling."),
-                )
-            ),
-            ReleaseSection(
-                "Bug fixes",
-                listOf(
-                    ReleaseBlock(true, "Fixed app drawer search across all installed apps, custom labels, hidden app rules, and the **Open search** gesture."),
-                    ReleaseBlock(true, "Fixed icons briefly appearing gray when returning from other apps or using custom icon shapes."),
-                    ReleaseBlock(true, "Fixed startup and profile-loading crashes on stock Android 12–14 devices when running as a user-installed app."),
-                    ReleaseBlock(true, "Fixed **Report issue** to open Unbound's GitHub issue creation page directly."),
-                )
-            ),
-        )
+        intro = listOf("First release.")
     )
 
+    private var countdown: Toast? = null
+    private var activating = false
     private var versionTapCount = 0
     private var lastVersionTapAt = 0L
 
     override fun onPause() {
+        countdown?.cancel()
+        countdown = null
         super.onPause()
         versionTapCount = 0
         lastVersionTapAt = 0L
     }
 
     private fun onVersionTapped() {
+        if (activating) return
         val now = android.os.SystemClock.uptimeMillis()
         if (now - lastVersionTapAt > 3500L) {
             versionTapCount = 0
         }
         lastVersionTapAt = now
         versionTapCount++
-        if (versionTapCount >= 7) {
+        countdown?.cancel()
+        val remaining = 7 - versionTapCount
+        if (remaining > 0) {
+            val message = if (remaining == 1) "1 tap remaining" else "$remaining taps remaining"
+            countdown = Toast.makeText(applicationContext,message,Toast.LENGTH_SHORT).also { it.show() }
+        } else {
+            activating = true
+            com.android.launcher3.allapps.DrawerEasterEgg.arm()
             versionTapCount = 0
             lastVersionTapAt = 0L
             val launch = Intent(this, com.android.launcher3.Launcher::class.java)

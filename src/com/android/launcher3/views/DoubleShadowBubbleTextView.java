@@ -102,6 +102,7 @@ public class DoubleShadowBubbleTextView extends BubbleTextView {
 
     @Override
     public void onDraw(Canvas canvas) {
+        if (drawDrawerMovie(canvas)) return;
         if (shouldDrawAppContrastTile()) {
             drawAppContrastTile(canvas);
         }

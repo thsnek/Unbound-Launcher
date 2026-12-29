@@ -226,6 +226,8 @@
         <provider android:name=".settings.UpdateFiles" android:authorities="${applicationId}.updates" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths" />
         </provider>
+        <activity android:name=".settings.IconPicker" android:exported="false" android:theme="@style/HomeSettings.Theme" />
+        <activity android:name=".settings.IconEditor" android:exported="false" android:theme="@style/HomeSettings.Theme" />
         <activity android:name=".settings.About" android:exported="false" android:theme="@style/HomeSettings.Theme" />
         <service android:name=".Gestures" android:label="@string/ub_service" android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>

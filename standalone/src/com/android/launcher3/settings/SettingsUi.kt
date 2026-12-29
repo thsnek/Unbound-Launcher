@@ -22,7 +22,6 @@ import com.android.launcher3.model.DeviceGridState
 import com.android.launcher3.util.Executors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.slider.Slider
-import java.io.File
 
 class SettingsUi(private val fragment: PreferenceFragmentCompat) {
     private val a get() = fragment.requireActivity()
@@ -173,7 +172,7 @@ class SettingsUi(private val fragment: PreferenceFragmentCompat) {
                 "ub_about" -> a.startActivity(Intent(a,About::class.java))
                 "ub_mode" -> options(p, listOf("System","Light","Dark"))
                 "ub_shape" -> options(p,listOf("System","Circle","Rounded square","Square"))
-                "ub_edit" -> apps { component, label -> edit(component,label) }
+                "ub_edit" -> a.startActivity(Intent(a,IconPicker::class.java))
                 "ub_pack" -> packs(p)
                 "ub_grid","ub_count" -> grid(p)
                 in limits -> slider(p)
@@ -294,58 +293,24 @@ class SettingsUi(private val fragment: PreferenceFragmentCompat) {
             }
         }
     }
-    private fun edit(component: String, label: String) {
-        val k = "ub_label_$component"
-        val image = "ub_image_$component"
-        val input = EditText(a).apply {
-            hint = label
-            setSingleLine()
-            setText(prefs.getString(k,""))
-            filters = arrayOf(android.text.InputFilter.LengthFilter(80))
-        }
-        dialog(label).setView(input).setPositiveButton("Save label") { _,_ ->
-            prefs.edit().putString(k,input.text.toString().trim().ifBlank { null }).apply()
-            Custom.itemChanged(a, component)
-        }.setNeutralButton("Choose image") { _,_ ->
-            prefs.edit().putString("pending_icon",component).apply()
-            pick(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*"),41)
-        }.setNegativeButton("Reset") { _,_ ->
-            prefs.edit().remove(k).remove(image).apply()
-            Custom.itemChanged(a, component)
-        }.show()
-    }
     private fun packs(p: Preference) {
-        val pm = a.packageManager
-        val entries = listOf("org.adw.launcher.THEMES","com.novalauncher.THEME","com.anddoes.launcher.THEME",
-            "com.teslacoilsw.launcher.THEME","com.teslacoilsw.launcher.THEME_ICONPACK")
-            .flatMap { pm.queryIntentActivities(Intent(it),0) }.map { it.activityInfo.applicationInfo }
-            .distinctBy { it.packageName }.map { it.packageName to it.loadLabel(pm).toString() }
+        val entries = installedPacks(a)
         val choices = listOf("" to "System") + entries
         dialog(p.title!!).setSingleChoiceItems(choices.map { it.second }.toTypedArray(), choices.indexOfFirst { it.first == prefs.getString(p.key,"") }) { d,i -> d.dismiss(); save(p.key,choices[i].first) }.show()
     }
     fun result(request: Int, uri: Uri) {
-        val c = a.applicationContext
         if (request == 43) {
             dialog("Restore backup?").setMessage("This replaces the current layout and appearance. Use only a backup you trust. Missing apps will be skipped.")
                 .setPositiveButton("Restore") { _,_ -> Backup.run(fragment,uri,true) }
                 .setNegativeButton(android.R.string.cancel,null).show()
         } else if (request == 42) Backup.run(fragment,uri,false)
-        else if (request == 41) {
-            val component = prefs.getString("pending_icon",null) ?: return
-            prefs.edit().remove("pending_icon").apply()
-            Executors.UI_HELPER_EXECUTOR.execute {
-                val ok = runCatching {
-                    val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(c.contentResolver,uri)) { decoder,_,_ ->
-                        decoder.setTargetSize(192,192)
-                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                    }
-                    val name = "icon-${java.util.UUID.randomUUID()}.png"
-                    File(c.filesDir,name).outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG,100,it)) }
-                    Custom.prefs(c).edit().putString("ub_image_$component",name).apply()
-                    Custom.itemChanged(c, component)
-                }.isSuccess
-                Executors.MAIN_EXECUTOR.execute { if (fragment.isAdded) message(if (ok) "Icon saved" else "Could not read image") }
-            }
-        }
     }
 }
+
+internal fun installedPacks(a: Context): List<Pair<String,String>> {
+        val pm = a.packageManager
+        return  listOf("org.adw.launcher.THEMES","com.novalauncher.THEME","com.anddoes.launcher.THEME",
+            "com.teslacoilsw.launcher.THEME","com.teslacoilsw.launcher.THEME_ICONPACK")
+            .flatMap { pm.queryIntentActivities(Intent(it),0) }.map { it.activityInfo.applicationInfo }
+            .distinctBy { it.packageName }.map { it.packageName to it.loadLabel(pm).toString() }
+ }
