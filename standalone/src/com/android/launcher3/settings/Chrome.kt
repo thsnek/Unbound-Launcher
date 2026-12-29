@@ -16,7 +16,9 @@ import androidx.preference.Preference
 import androidx.preference.PreferenceScreen
 import com.android.launcher3.R
 import com.google.android.material.appbar.AppBarLayout
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import android.app.Dialog
+import android.view.WindowInsets
+import androidx.core.view.WindowCompat
 
 internal fun Context.feedback(shape: GradientDrawable = group(true,true)): RippleDrawable {
     val accent = getColor(R.color.ub_accent)
@@ -90,15 +92,35 @@ object Chrome {
     @JvmStatic fun search(f: SettingsActivity.LauncherSettingsFragment) {
         val a = f.requireActivity()
         val input = EditText(a).apply { hint = "Search settings"; setSingleLine() }
-        val list = ListView(a)
+        val dialog = Dialog(a,R.style.HomeSettings_Theme)
+        val list = ListView(a).apply { divider = null }
+        val row = LinearLayout(a).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(ImageButton(a).apply {
+                contentDescription = "Back"
+                setImageResource(R.drawable.ub_back)
+                background = a.feedback()
+                setOnClickListener { dialog.dismiss() }
+            },a.dp(48),a.dp(48))
+            addView(input,LinearLayout.LayoutParams(0,-2,1f).apply { marginStart = a.dp(12) })
+        }
         val column = LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(a.dp(20),0,a.dp(20),0)
-            addView(input)
-            addView(list,-1,a.dp(300))
+            setBackgroundColor(a.getColor(R.color.ub_surface))
+            addView(row,-1,a.dp(64))
+            addView(list,LinearLayout.LayoutParams(-1,0,1f))
+            setOnApplyWindowInsetsListener { v,w ->
+                val i = w.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime()
+                    or WindowInsets.Type.displayCutout())
+                v.setPadding(i.left+a.dp(14),i.top,i.right+a.dp(14),i.bottom)
+                WindowInsets.CONSUMED
+            }
         }
-        val dialog = MaterialAlertDialogBuilder(a).setView(column)
-            .setNegativeButton(android.R.string.cancel,null).create()
+        dialog.setContentView(column)
+        dialog.window?.let {
+            WindowCompat.setDecorFitsSystemWindows(it,false)
+            it.setLayout(-1,-1)
+        }
         val entries = mutableListOf<Pair<PreferenceScreen,Preference>>()
         val root = f.preferenceScreen
         for (i in 0 until root.preferenceCount) {
@@ -127,5 +149,6 @@ object Chrome {
         dialog.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
         dialog.show()
         input.requestFocus()
+        input.post { input.windowInsetsController?.show(WindowInsets.Type.ime()) }
     }
 }
