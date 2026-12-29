@@ -348,42 +348,24 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
         mSkipUserBadge = skipUserBadge;
     }
 
-    private boolean mEasterEggActive = false;
-    private int mEasterEggLevel = -1;
+    private com.android.launcher3.allapps.DrawerEasterEgg mDrawerMovie;
 
-    public void applyEasterEggBrightness(int level) {
-        if (!mEasterEggActive) {
-            mEasterEggActive = true;
-            mForceHideDot = true;
-            setTextVisibility(false);
-        }
-        if (mEasterEggLevel != level) {
-            mEasterEggLevel = level;
-            if (mIcon != null) {
-                mIcon.setEasterEggBrightness(level);
-            }
+    public void setDrawerMovie(com.android.launcher3.allapps.DrawerEasterEgg movie) {
+        if (mDrawerMovie != movie) {
+            mDrawerMovie = movie;
+            invalidate();
         }
     }
 
-    public void clearEasterEggEffect() {
-        if (!mEasterEggActive) {
-            return;
-        }
-        mEasterEggActive = false;
-        mEasterEggLevel = -1;
-        mForceHideDot = false;
-        setTextVisibility(true);
-        if (mIcon != null) {
-            mIcon.clearEasterEggBrightness();
-        }
-        invalidate();
+    protected boolean drawDrawerMovie(Canvas canvas) {
+        return mDrawerMovie != null && mIcon != null && mDrawerMovie.draw(this, canvas, mIcon);
     }
 
     /**
      * Resets the view so it can be recycled.
      */
     public void reset() {
-        clearEasterEggEffect();
+        setDrawerMovie(null);
         mDotInfo = null;
         mDotParams.dotColor = Color.TRANSPARENT;
         mDotParams.appColor = Color.TRANSPARENT;
@@ -774,6 +756,7 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
 
     @Override
     public void onDraw(Canvas canvas) {
+        if (drawDrawerMovie(canvas)) return;
         super.onDraw(canvas);
         drawDotIfNecessary(canvas);
         drawRunningAppIndicatorIfNecessary(canvas);
@@ -1337,9 +1320,6 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
         }
         mIcon = icon;
         if (mIcon != null) {
-            if (mEasterEggActive && mEasterEggLevel >= 0) {
-                mIcon.setEasterEggBrightness(mEasterEggLevel);
-            }
             mIcon.setVisible(getWindowVisibility() == VISIBLE && isShown(), false);
         }
     }

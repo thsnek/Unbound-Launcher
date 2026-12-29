@@ -93,7 +93,7 @@ object Custom {
     private val mappings = mutableMapOf<String, String>()
 
     // appfilter.xml is the common ADW/Nova icon pack format. Only read resources, never pack code.
-    private fun packIcon(c: Context, pack: String, component: String): Drawable? {
+    internal fun packIcon(c: Context, pack: String, component: String): Drawable? {
         if (pack.isEmpty()) return null
         val res = c.packageManager.getResourcesForApplication(pack)
         val drawableName = synchronized(packLock) {
@@ -141,35 +141,7 @@ object Custom {
         Executors.UI_HELPER_EXECUTOR.execute {
             val result = runCatching {
                 val image = file?.let { BitmapFactory.decodeFile(File(c.filesDir, it).path) }
-                val icon = if (image == null) runCatching { packIcon(c, pack, component) }.getOrNull() else null
-                val out = Bitmap.createBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888)
-                val canvas = Canvas(out)
-                val box = RectF(0f, 0f, targetSize.toFloat(), targetSize.toFloat())
-                if (shape != "System") {
-                    val radius = when (shape) {
-                        "Circle" -> targetSize / 2f
-                        "Rounded square" -> targetSize * 0.22f
-                        else -> 0f
-                    }
-                    canvas.clipPath(Path().apply { addRoundRect(box, radius, radius, Path.Direction.CW) })
-                    canvas.drawColor(Color.WHITE)
-                }
-                if (icon != null) {
-                    icon.setBounds(0, 0, targetSize, targetSize)
-                    icon.draw(canvas)
-                } else {
-                    val src = image ?: fallback
-                    if (src != null && !src.isRecycled) {
-                        val drawableBitmap = if (src.config == Bitmap.Config.HARDWARE) {
-                            src.copy(Bitmap.Config.ARGB_8888, false)
-                        } else src
-                        if (drawableBitmap != null) {
-                            canvas.drawBitmap(drawableBitmap, null, box, Paint(Paint.FILTER_BITMAP_FLAG))
-                            if (drawableBitmap !== src) drawableBitmap.recycle()
-                        }
-                    }
-                }
-                out
+                renderIcon(c,component,pack,shape,image,fallback,targetSize)
             }.getOrNull()
             Executors.MAIN_EXECUTOR.execute {
                 val waiting = pending.remove(id)
@@ -184,5 +156,39 @@ object Custom {
             }
         }
         return original
+    }
+
+    // Editor previews use the same compositor as workspace and drawer icons.
+    internal fun renderIcon(c: Context, component: String, pack: String, shape: String,
+                            image: Bitmap?, fallback: Bitmap?, targetSize: Int): Bitmap {
+        val icon = if (image == null) runCatching { packIcon(c, pack, component) }.getOrNull() else null
+        val out = Bitmap.createBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val box = RectF(0f, 0f, targetSize.toFloat(), targetSize.toFloat())
+        if (shape != "System") {
+            val radius = when (shape) {
+                "Circle" -> targetSize / 2f
+                "Rounded square" -> targetSize * 0.22f
+                else -> 0f
+            }
+            canvas.clipPath(Path().apply { addRoundRect(box, radius, radius, Path.Direction.CW) })
+            canvas.drawColor(Color.WHITE)
+        }
+        if (icon != null) {
+            icon.setBounds(0, 0, targetSize, targetSize)
+            icon.draw(canvas)
+        } else {
+            val src = image ?: fallback
+            if (src != null && !src.isRecycled) {
+                val drawableBitmap = if (src.config == Bitmap.Config.HARDWARE) {
+                    src.copy(Bitmap.Config.ARGB_8888, false)
+                } else src
+                if (drawableBitmap != null) {
+                    canvas.drawBitmap(drawableBitmap, null, box, Paint(Paint.FILTER_BITMAP_FLAG))
+                    if (drawableBitmap !== src) drawableBitmap.recycle()
+                }
+            }
+        }
+        return out
     }
 }

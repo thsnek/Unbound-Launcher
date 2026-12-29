@@ -1,569 +1,272 @@
 package com.android.launcher3.allapps
 
-import android.content.Context
-import android.graphics.Rect
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
-import android.media.AudioManager
-import android.media.MediaPlayer
-import android.os.Handler
-import android.os.Looper
+import android.graphics.*
+import android.graphics.drawable.Drawable
+import android.media.*
 import android.os.SystemClock
 import android.util.Log
-import android.view.Choreographer
+import android.view.*
 import android.widget.Toast
-import androidx.recyclerview.widget.RecyclerView
 import com.android.launcher3.BubbleTextView
 import com.android.launcher3.R
-import com.android.launcher3.icons.FastBitmapDrawable
-import java.io.BufferedInputStream
-import java.io.DataInputStream
-import java.io.EOFException
-import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.zip.InflaterInputStream
-import kotlin.math.ceil
-import kotlin.math.floor
-import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.roundToInt
 
-/**
- * Temporary visual playback mode that animates the actual installed application icons
- * inside the existing app drawer using non-destructive monochrome brightness tinting
- * synchronized with audio playback. Does not create fake tiles, alter grid dimensions,
- * change icon sizes/columns/spacing, or mutate cached icons or preferences.
- */
+/** A transient draw pass. Never modifies a drawable, a label, or the adapter data. */
 class DrawerEasterEgg(private val container: ActivityAllAppsContainerView<*>) {
-
     companion object {
-        private const val TAG = "DrawerEasterEgg"
         const val EXTRA_TRIGGER = "ub_drawer_easter_egg"
-        private const val TOAST_MESSAGE = "Press the Home button 4 times to disable the Easter egg."
-        private const val HOME_EXIT_PRESSES = 4
-        private const val HOME_TIMEOUT_MS = 3000L
-        private const val MAGIC_UBA2 = 0x55424132 // "UBA2"
-        private const val FLAG_XOR_DELTA = 1
-        private const val FLAG_4BIT_GRAY = 2
+        private const val TAG = "DrawerEasterEgg"
+        private var armed = false
+        private var guardUntil = 0L
+        private var consuming = false
+        @JvmStatic fun arm() {
+            armed = true
+            guardUntil = SystemClock.uptimeMillis() + ViewConfiguration.getDoubleTapTimeout()
+        }
+        @JvmStatic fun takeTrigger(): Boolean {
+            val requested = armed
+            armed = false
+            return requested
+        }
+        @JvmStatic fun guard(event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                consuming = event.downTime < guardUntil
+                if (consuming) guardUntil = event.downTime + ViewConfiguration.getDoubleTapTimeout()
+            }
+            val blocked = consuming
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL)
+                consuming = false
+            return blocked
+        }
     }
-
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val tmpIconBounds = Rect()
 
     private var active = false
-    private var frameW = 32
-    private var frameH = 24
-    private var fps = 15
-    private var totalFrames = 0
-    private var packedFrameBytes = 384
-
+    private var homes = 0
+    private var lastHome = 0L
+    private var media: MediaPlayer? = null
+    private var frames: DrawerFrames? = null
+    private val tick = object : Runnable {
+        override fun run() {
+            val player = media ?: return
+            try {
+                frames?.request(player.currentPosition)
+                if (active) container.postOnAnimation(this)
+            } catch (e: IllegalStateException) { fail("Playback interrupted",e) }
+        }
+    }
+    private var focus: AudioFocusRequest? = null
+    private val audio = container.context.getSystemService(AudioManager::class.java)
     private var toast: Toast? = null
-    private var startTimeMs = 0L
-    private var decodedFrameIndex = -1
-    private var currentFrame: ByteArray? = null
-
-    private var homePressCount = 0
-    private var lastHomePressMs = 0L
-
-    private var decoderStop = AtomicBoolean(false)
-    private var decoderThread: Thread? = null
-    private var frameQueue: ArrayBlockingQueue<ByteArray>? = null
-    private val eofSentinel = ByteArray(0)
-
-    private var mediaPlayer: MediaPlayer? = null
-    private var audioStarted = false
-    private var audioManager: AudioManager? = null
-    private var audioFocusRequest: AudioFocusRequest? = null
-
-    private var attachedRv: AllAppsRecyclerView? = null
-    private var attachedAdapter: BaseAllAppsAdapter<*>? = null
-
-    // Fitted video rectangle inside attachedRv coordinates (contain-fit, 4:3 preserved, no crop).
-    private var fitLeft = 0f
-    private var fitTop = 0f
-    private var fitW = 1f
-    private var fitH = 1f
-
-    private val scrollListener = object : RecyclerView.OnScrollListener() {
-        override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
-            if (!active) return
-            val frame = currentFrame ?: return
-            renderFrameToVisibleIcons(recyclerView, frame)
-        }
+    private var frame: Bitmap? = null
+    private val bounds = Rect()
+    private val clip = Rect()
+    private val search = Rect()
+    private val position = IntArray(2)
+    private val area = RectF()
+    private val video = RectF()
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG).apply { blendMode = BlendMode.SRC_IN }
+    private val icons = mutableSetOf<BubbleTextView>()
+    private val timeout = Runnable { if (active && frame == null) fail("No frame received") }
+    private val windowFocus = ViewTreeObserver.OnWindowFocusChangeListener { focused ->
+        if (focused && active) container.invalidate()
+    }
+    private val layout = ViewTreeObserver.OnPreDrawListener {
+        if (active) updateLayout()
+        true
     }
 
-    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
-        mainHandler.post {
-            if (!active) return@post
-            when (focusChange) {
-                AudioManager.AUDIOFOCUS_LOSS,
-                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> stop()
-                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                    runCatching { mediaPlayer?.setVolume(0.25f, 0.25f) }
-                }
-                AudioManager.AUDIOFOCUS_GAIN -> {
-                    runCatching { mediaPlayer?.setVolume(1.0f, 1.0f) }
-                }
-            }
-        }
-    }
-
-    private val frameCallback = object : Choreographer.FrameCallback {
-        override fun doFrame(frameTimeNanos: Long) {
-            if (!active) return
-            val elapsedMs = currentPlaybackPositionMs()
-            val targetFrame = ((elapsedMs * fps) / 1000L).toInt()
-            if (targetFrame >= totalFrames) {
-                stop()
-                return
-            }
-            val queue = frameQueue
-            if (queue != null) {
-                while (decodedFrameIndex < targetFrame) {
-                    val next = queue.poll() ?: break
-                    if (next === eofSentinel) {
-                        stop()
-                        return
-                    }
-                    currentFrame = next
-                    decodedFrameIndex++
-                }
-            }
-            val rv = attachedRv
-            val frame = currentFrame
-            if (rv != null && frame != null) {
-                renderFrameToVisibleIcons(rv, frame)
-            }
-            if (active) {
-                Choreographer.getInstance().postFrameCallback(this)
-            }
-        }
-    }
-
-    fun isActive(): Boolean = active
+    fun isActive() = active
 
     fun start(): Boolean {
-        if (active) return false
-        val mainHolder = container.mAH.getOrNull(ActivityAllAppsContainerView.AdapterHolder.MAIN) ?: return false
-        val rv = mainHolder.mRecyclerView ?: return false
-        val adapter = mainHolder.mAdapter ?: return false
-
-        val header = readHeader(container.context) ?: return false
-        frameW = header.width
-        frameH = header.height
-        fps = header.fps
-        totalFrames = header.frameCount
-        packedFrameBytes = (frameW * frameH + 1) / 2
-        if (frameW <= 0 || frameH <= 0 || fps <= 0 || totalFrames <= 0) return false
-
-        if (container.isSearching) {
-            container.searchUiManager?.resetSearch()
-        }
-        if (container.isUsingTabs && !container.isPersonalTab) {
+        if (active || !container.isAttachedToWindow) return false
+        if (container.isSearching) container.searchUiManager.resetSearch()
+        if (container.isUsingTabs && !container.isPersonalTab)
             container.switchToTab(ActivityAllAppsContainerView.AdapterHolder.MAIN)
-        }
-
-        currentFrame = ByteArray(packedFrameBytes)
-        decodedFrameIndex = -1
-        homePressCount = 0
-        lastHomePressMs = 0L
-
+        container.searchUiManager.editText?.clearFocus()
+        guardUntil = SystemClock.uptimeMillis() + ViewConfiguration.getDoubleTapTimeout()
         active = true
-        attachedRv = rv
-        attachedAdapter = adapter
-        adapter.setEasterEgg(this)
-        rv.addOnScrollListener(scrollListener)
-
-        startDecoderStream(container.context.applicationContext)
-        startTimeMs = SystemClock.uptimeMillis()
-        startSynchronizedAudio(container.context)
-
-        // Apply initial frame state immediately so labels hide on the very first frame.
-        currentFrame?.let { renderFrameToVisibleIcons(rv, it) }
-
-        toast?.cancel()
-        toast = Toast.makeText(container.context, TOAST_MESSAGE, Toast.LENGTH_LONG).also { it.show() }
-
-        Choreographer.getInstance().removeFrameCallback(frameCallback)
-        Choreographer.getInstance().postFrameCallback(frameCallback)
+        container.viewTreeObserver.addOnPreDrawListener(layout)
+        container.viewTreeObserver.addOnWindowFocusChangeListener(windowFocus)
+        container.invalidate()
+        toast = Toast.makeText(container.context,
+            "Press the Home button 4 times to disable the Easter egg.",Toast.LENGTH_LONG).also { it.show() }
         return true
     }
 
-    /**
-     * Handles a Launcher HOME intent while playback is active.
-     * Keeps playback running for presses 1..3 and immediately disables & restores on press 4.
-     */
+    fun onTouch(event: MotionEvent) {
+        if (!active || event.actionMasked != MotionEvent.ACTION_DOWN) return
+        if (container.searchView.getGlobalVisibleRect(search) &&
+            search.contains(event.rawX.toInt(),event.rawY.toInt())) stop()
+    }
+
     fun onHomeAction(): Boolean {
         if (!active) return false
         val now = SystemClock.uptimeMillis()
-        if (now - lastHomePressMs > HOME_TIMEOUT_MS) {
-            homePressCount = 0
-        }
-        lastHomePressMs = now
-        homePressCount++
-        if (homePressCount >= HOME_EXIT_PRESSES) {
-            stop()
-        }
+        if (now-lastHome > 3000) homes = 0
+        lastHome = now
+        if (++homes == 4) stop()
         return true
     }
 
-    fun onConfigurationOrSizeChanged() {
-        if (!active) return
-        val mainHolder = container.mAH.getOrNull(ActivityAllAppsContainerView.AdapterHolder.MAIN) ?: return
-        val rv = mainHolder.mRecyclerView ?: return
-        val adapter = mainHolder.mAdapter ?: return
-        if (rv !== attachedRv) {
-            attachedRv?.removeOnScrollListener(scrollListener)
-            attachedRv = rv
-            rv.addOnScrollListener(scrollListener)
+    fun onConfigurationOrSizeChanged() { if (active) container.invalidate() }
+
+    // All coordinates are window coordinates. The scrolled content extent never enters the fit.
+    private fun updateLayout() {
+        val rv = container.activeRecyclerView ?: return
+        if (container.isSearching || container.searchUiManager.editText?.hasFocus() == true && container.isInTouchMode) { stop(); return }
+        if (!rv.getGlobalVisibleRect(clip)) return
+        val insets = container.rootWindowInsets?.getInsets(WindowInsets.Type.systemBars()
+            or WindowInsets.Type.displayCutout()) ?: Insets.NONE
+        val root = container.rootView
+        if (!clip.intersect(insets.left,insets.top,root.width-insets.right,root.height-insets.bottom)) return
+        val bar = container.searchView
+        if (bar.getGlobalVisibleRect(search)) {
+            if (search.centerY() < root.height/2) clip.top = maxOf(clip.top,search.bottom)
+            else clip.bottom = minOf(clip.bottom,search.top)
         }
-        if (adapter !== attachedAdapter) {
-            attachedAdapter?.setEasterEgg(null)
-            attachedAdapter = adapter
-            adapter.setEasterEgg(this)
+        area.setEmpty()
+        for (i in 0 until rv.childCount) {
+            val icon = rv.getChildAt(i) as? BubbleTextView ?: continue
+            if (!icon.isShown || icon.icon == null) continue
+            icon.getIconBounds(bounds)
+            icon.getLocationInWindow(position)
+            bounds.offset(position[0],position[1])
+            if (!bounds.intersect(clip)) continue
+            area.union(bounds.left.toFloat(),bounds.top.toFloat(),bounds.right.toFloat(),bounds.bottom.toFloat())
+            icons.add(icon)
+            icon.setDrawerMovie(this)
         }
-        val frame = currentFrame ?: return
-        renderFrameToVisibleIcons(rv, frame)
+        val iterator = icons.iterator()
+        while (iterator.hasNext()) {
+            val icon = iterator.next()
+            if (icon.parent !== rv || !icon.isAttachedToWindow) {
+                icon.setDrawerMovie(null)
+                iterator.remove()
+            }
+        }
+        if (area.isEmpty) return
+        // Loading the app list and waiting for window focus can take longer than decoding.
+        // Only enforce a decoder timeout once actual icons have been measured.
+        if (media == null && container.hasWindowFocus()) {
+            container.postDelayed(timeout,60000)
+            prepare()
+        }
+        val bitmap = frame ?: return
+        val scale = minOf(area.width()/bitmap.width,area.height()/bitmap.height)
+        val w = bitmap.width*scale/2
+        val h = bitmap.height*scale/2
+        val x = area.centerX()
+        val y = area.centerY()
+        video.set(x-w,y-h,x+w,y+h)
     }
 
-    /**
-     * Called from BaseAllAppsAdapter.onBindViewHolder while active so recycled icon views
-     * immediately hide their labels and match the current frame without flashing.
-     */
-    fun bindView(icon: BubbleTextView) {
-        if (!active) return
-        val rv = attachedRv
-        val frame = currentFrame
-        if (rv == null || frame == null || rv.width <= 0 || rv.height <= 0) {
-            icon.applyEasterEggBrightness(0)
-            return
-        }
-        if (icon.width <= 0 || icon.height <= 0) {
-            icon.applyEasterEggBrightness(0)
-            return
-        }
-        updateFitRect(rv)
-        icon.applyEasterEggBrightness(sampleLevelForIcon(icon, frame))
+    /** Use the live drawable's alpha as a mask. Clamp padding to edge pixels, never paint gaps. */
+    fun draw(view: BubbleTextView, canvas: Canvas, drawable: Drawable): Boolean {
+        val bitmap = frame ?: return false
+        if (!active || video.isEmpty) return false
+        view.getIconBounds(bounds)
+        view.getLocationInWindow(position)
+        val layer = canvas.saveLayer(bounds.left.toFloat(),bounds.top.toFloat(),
+            bounds.right.toFloat(),bounds.bottom.toFloat(),null)
+        canvas.clipRect(bounds)
+        canvas.save()
+        canvas.translate((bounds.left-drawable.bounds.left).toFloat(),(bounds.top-drawable.bounds.top).toFloat())
+        drawable.draw(canvas)
+        canvas.restore()
+        val dx = video.left-position[0]
+        val dy = video.top-position[1]
+        matrix.setScale(video.width()/bitmap.width,video.height()/bitmap.height)
+        matrix.postTranslate(dx,dy)
+        paint.shader?.setLocalMatrix(matrix)
+        canvas.drawRect(bounds,paint)
+        canvas.restoreToCount(layer)
+        return true
+    }
+
+    private val matrix = Matrix()
+    private val shaders = mutableMapOf<Bitmap,BitmapShader>()
+    private fun prepare() {
+        val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE).build()
+        try {
+            val player = MediaPlayer()
+            media = player
+            player.setAudioAttributes(attrs)
+            container.resources.openRawResourceFd(R.raw.ub_track).use {
+                player.setDataSource(it.fileDescriptor,it.startOffset,it.length)
+            }
+            player.setOnErrorListener { p,what,extra ->
+                if (media === p) fail("Playback error $what/$extra")
+                true
+            }
+            player.setOnCompletionListener { if (media === it) stop() }
+            player.setOnPreparedListener { p ->
+                if (media !== p) return@setOnPreparedListener
+                val decoder = DrawerFrames(container.resources,{ image ->
+                    if (media === p) {
+                        val first = frame == null
+                        frame = image
+                        paint.shader = shaders.getOrPut(image) {
+                            BitmapShader(image,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP)
+                        }
+                        for (icon in icons) icon.invalidate()
+                        if (first) {
+                            container.removeCallbacks(timeout)
+                            Log.i(TAG,"First frame ${image.width}x${image.height}, ${icons.size} icons")
+                            startAudio(p,attrs)
+                        }
+                    }
+                }, { fail("Video decode failed",it) })
+                frames = decoder
+                decoder.request(0)
+            }
+            player.prepareAsync()
+        } catch (e: Exception) { fail("Media unavailable",e) }
+    }
+
+    private fun startAudio(player: MediaPlayer, attrs: AudioAttributes) {
+        try {
+            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                .setAudioAttributes(attrs).setWillPauseWhenDucked(true)
+                .setOnAudioFocusChangeListener {
+                    if (it < 0 && media === player) stop()
+                }.build()
+            focus = request
+            check(audio?.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+            player.start()
+            container.postOnAnimation(tick)
+        } catch (e: Exception) { fail("Cannot start playback",e) }
+    }
+
+    private fun fail(reason: String, error: Exception? = null) {
+        Log.w(TAG,reason,error)
+        stop()
+        Toast.makeText(container.context,"Could not play video with audio",Toast.LENGTH_SHORT).show()
     }
 
     fun stop() {
         if (!active) return
         active = false
-        Choreographer.getInstance().removeFrameCallback(frameCallback)
-
-        decoderStop.set(true)
-        decoderThread?.interrupt()
-        decoderThread = null
-        frameQueue?.clear()
-        frameQueue = null
-
-        stopAndReleaseAudio()
-
+        guardUntil = 0L
+        homes = 0
+        lastHome = 0
+        container.removeCallbacks(timeout)
+        container.viewTreeObserver.removeOnPreDrawListener(layout)
+        container.viewTreeObserver.removeOnWindowFocusChangeListener(windowFocus)
         toast?.cancel()
         toast = null
-
-        homePressCount = 0
-        lastHomePressMs = 0L
-        decodedFrameIndex = -1
-        currentFrame = null
-
-        attachedAdapter?.setEasterEgg(null)
-        attachedAdapter = null
-
-        val rv = attachedRv
-        attachedRv = null
-        if (rv != null) {
-            rv.removeOnScrollListener(scrollListener)
-            for (i in 0 until rv.childCount) {
-                val child = rv.getChildAt(i)
-                if (child is BubbleTextView) {
-                    child.clearEasterEggEffect()
-                }
-            }
-        }
-    }
-
-    private fun currentPlaybackPositionMs(): Long {
-        val mp = mediaPlayer
-        if (audioStarted && mp != null) {
-            try {
-                if (mp.isPlaying) {
-                    val pos = mp.currentPosition.toLong()
-                    if (pos >= 0L) return pos
-                }
-            } catch (_: IllegalStateException) {
-                // Fall back to monotonic clock below.
-            }
-        }
-        return (SystemClock.uptimeMillis() - startTimeMs).coerceAtLeast(0L)
-    }
-
-    private fun startSynchronizedAudio(context: Context) {
-        audioStarted = false
-        val am = context.getSystemService(AudioManager::class.java)
-        audioManager = am
-        val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-            .build()
-
-        if (am != null) {
-            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-                .setAudioAttributes(attrs)
-                .setAcceptsDelayedFocusGain(false)
-                .setOnAudioFocusChangeListener(audioFocusListener, mainHandler)
-                .build()
-            audioFocusRequest = req
-            val focusResult = am.requestAudioFocus(req)
-            if (focusResult != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-                Log.w(TAG, "Audio focus not granted ($focusResult); running visual playback without audio.")
-                return
-            }
-        }
-
-        try {
-            val afd = context.resources.openRawResourceFd(R.raw.ub_ba_audio) ?: return
-            val mp = MediaPlayer()
-            mp.setAudioAttributes(attrs)
-            afd.use { fd ->
-                mp.setDataSource(fd.fileDescriptor, fd.startOffset, fd.length)
-            }
-            mp.setOnCompletionListener {
-                mainHandler.post { if (active) stop() }
-            }
-            mp.setOnErrorListener { _, what, extra ->
-                Log.w(TAG, "Audio playback error ($what/$extra); continuing visual playback.")
-                audioStarted = false
-                true
-            }
-            mp.prepare()
-            mp.start()
-            mediaPlayer = mp
-            audioStarted = true
-            startTimeMs = SystemClock.uptimeMillis()
-        } catch (e: Exception) {
-            Log.w(TAG, "Unable to start synchronized audio; falling back to visual clock.", e)
-            stopAndReleaseAudio()
-        }
-    }
-
-    private fun stopAndReleaseAudio() {
-        audioStarted = false
-        val mp = mediaPlayer
-        mediaPlayer = null
-        if (mp != null) {
-            runCatching {
-                if (mp.isPlaying) mp.stop()
-            }
-            runCatching { mp.reset() }
-            runCatching { mp.release() }
-        }
-        val am = audioManager
-        val req = audioFocusRequest
-        audioManager = null
-        audioFocusRequest = null
-        if (am != null && req != null) {
-            runCatching { am.abandonAudioFocusRequest(req) }
-        }
-    }
-
-    private fun renderFrameToVisibleIcons(rv: RecyclerView, frame: ByteArray) {
-        if (rv.width <= 0 || rv.height <= 0 || rv.childCount == 0) return
-        updateFitRect(rv)
-        for (i in 0 until rv.childCount) {
-            val child = rv.getChildAt(i) as? BubbleTextView ?: continue
-            val level = sampleLevelForIcon(child, frame)
-            child.applyEasterEggBrightness(level)
-        }
-    }
-
-    /**
-     * Fits the original 4:3 animation rectangle proportionally inside the actual available
-     * icon area (respecting search bar, status/nav insets, drawer padding, and small app counts)
-     * without cropping or stretching.
-     */
-    private fun updateFitRect(rv: RecyclerView) {
-        val contentLeft = rv.paddingLeft.toFloat()
-        val contentRight = (rv.width - rv.paddingRight).toFloat()
-        val availW = (contentRight - contentLeft).coerceAtLeast(1f)
-
-        val viewportTop = rv.paddingTop.toFloat()
-        val viewportBottom = (rv.height - rv.paddingBottom).toFloat()
-        val viewportH = (viewportBottom - viewportTop).coerceAtLeast(1f)
-
-        // When all icons fit on screen without scrolling (e.g., few installed apps), fit to the
-        // actual vertical span occupied by the icons so small drawers still display the full frame.
-        var areaTop = viewportTop
-        var areaH = viewportH
-        if (!rv.canScrollVertically(1) && !rv.canScrollVertically(-1)) {
-            var minTop = Int.MAX_VALUE
-            var maxBottom = Int.MIN_VALUE
-            for (i in 0 until rv.childCount) {
-                val child = rv.getChildAt(i)
-                if (child is BubbleTextView) {
-                    if (child.top < minTop) minTop = child.top
-                    if (child.bottom > maxBottom) maxBottom = child.bottom
-                }
-            }
-            if (minTop < maxBottom) {
-                val spanH = (maxBottom - minTop).toFloat()
-                if (spanH > 0f && spanH < viewportH) {
-                    areaTop = minTop.toFloat()
-                    areaH = spanH
-                }
-            }
-        }
-
-        val videoAspect = frameW.toFloat() / frameH.toFloat()
-        val areaAspect = availW / areaH
-        if (areaAspect > videoAspect) {
-            fitH = areaH
-            fitW = fitH * videoAspect
-            fitLeft = contentLeft + (availW - fitW) * 0.5f
-            fitTop = areaTop
-        } else {
-            fitW = availW
-            fitH = fitW / videoAspect
-            fitLeft = contentLeft
-            fitTop = areaTop + (areaH - fitH) * 0.5f
-        }
-    }
-
-    /**
-     * Area-averages the 4-bit grayscale video pixels overlapping this real app icon's
-     * actual on-screen icon bounds. Icons outside the proportionally fitted 4:3 rectangle
-     * receive level 0 (dark letterbox/pillarbox) so the video is never cropped or stretched.
-     */
-    private fun sampleLevelForIcon(icon: BubbleTextView, frame: ByteArray): Int {
-        icon.getIconBounds(tmpIconBounds)
-        val iconLeft = icon.left + tmpIconBounds.left.toFloat()
-        val iconTop = icon.top + tmpIconBounds.top.toFloat()
-        val iconRight = icon.left + tmpIconBounds.right.toFloat()
-        val iconBottom = icon.top + tmpIconBounds.bottom.toFloat()
-
-        val u0 = (iconLeft - fitLeft) / fitW
-        val u1 = (iconRight - fitLeft) / fitW
-        val v0 = (iconTop - fitTop) / fitH
-        val v1 = (iconBottom - fitTop) / fitH
-
-        if (u1 <= 0f || u0 >= 1f || v1 <= 0f || v0 >= 1f) {
-            return 0
-        }
-
-        val cu0 = u0.coerceIn(0f, 1f)
-        val cu1 = u1.coerceIn(0f, 1f)
-        val cv0 = v0.coerceIn(0f, 1f)
-        val cv1 = v1.coerceIn(0f, 1f)
-
-        val xStart = floor(cu0 * frameW).toInt().coerceIn(0, frameW - 1)
-        val xEnd = max(xStart + 1, ceil(cu1 * frameW).toInt()).coerceIn(1, frameW)
-        val yStart = floor(cv0 * frameH).toInt().coerceIn(0, frameH - 1)
-        val yEnd = max(yStart + 1, ceil(cv1 * frameH).toInt()).coerceIn(1, frameH)
-
-        var sum = 0
-        var count = 0
-        for (y in yStart until yEnd) {
-            val rowOffset = y * frameW
-            for (x in xStart until xEnd) {
-                sum += readNibble(frame, rowOffset + x)
-                count++
-            }
-        }
-        if (count == 0) return 0
-
-        // Average luminance in [0, 1] with gentle S-curve contrast so coarse grids stay crisp.
-        val avg = sum / (count * 15f)
-        val contrasted = ((avg - 0.5f) * 1.35f + 0.5f).coerceIn(0f, 1f)
-        return (contrasted * (FastBitmapDrawable.EASTER_EGG_LEVELS - 1))
-            .roundToInt()
-            .coerceIn(0, FastBitmapDrawable.EASTER_EGG_LEVELS - 1)
-    }
-
-    private fun readNibble(frame: ByteArray, pixelIndex: Int): Int {
-        val byteIndex = pixelIndex ushr 1
-        if (byteIndex >= frame.size) return 0
-        val b = frame[byteIndex].toInt() and 0xFF
-        return if ((pixelIndex and 1) == 0) (b ushr 4) else (b and 0x0F)
-    }
-
-    private data class Header(val width: Int, val height: Int, val fps: Int, val flags: Int, val frameCount: Int)
-
-    private fun readHeader(context: Context): Header? {
-        return runCatching {
-            context.resources.openRawResource(R.raw.ub_ba_frames).use { raw ->
-                val data = DataInputStream(BufferedInputStream(raw))
-                val magic = data.readInt()
-                if (magic != MAGIC_UBA2) return null
-                val w = data.readUnsignedByte()
-                val h = data.readUnsignedByte()
-                val f = data.readUnsignedByte()
-                val flags = data.readUnsignedByte()
-                val count = data.readInt()
-                if ((flags and FLAG_4BIT_GRAY) == 0) return null
-                Header(w, h, f, flags, count)
-            }
-        }.getOrNull()
-    }
-
-    private fun startDecoderStream(appContext: Context) {
-        val stopFlag = AtomicBoolean(false)
-        decoderStop = stopFlag
-        val queue = ArrayBlockingQueue<ByteArray>(24)
-        frameQueue = queue
-        val frameSize = packedFrameBytes
-        val expectedFrames = totalFrames
-
-        val thread = Thread({
-            try {
-                appContext.resources.openRawResource(R.raw.ub_ba_frames).use { raw ->
-                    val data = DataInputStream(BufferedInputStream(raw, 8192))
-                    if (data.readInt() != MAGIC_UBA2) return@use
-                    data.readUnsignedByte() // width
-                    data.readUnsignedByte() // height
-                    data.readUnsignedByte() // fps
-                    val flags = data.readUnsignedByte()
-                    data.readInt() // frameCount
-                    val useDelta = (flags and FLAG_XOR_DELTA) != 0
-
-                    InflaterInputStream(data).use { inflater ->
-                        val dis = DataInputStream(BufferedInputStream(inflater, 4096))
-                        val prev = ByteArray(frameSize)
-                        val delta = ByteArray(frameSize)
-                        for (idx in 0 until expectedFrames) {
-                            if (stopFlag.get() || Thread.currentThread().isInterrupted) break
-                            try {
-                                dis.readFully(delta)
-                            } catch (_: EOFException) {
-                                break
-                            }
-                            val frame = ByteArray(frameSize)
-                            if (useDelta) {
-                                for (b in 0 until frameSize) {
-                                    val v = (prev[b].toInt() xor delta[b].toInt()).toByte()
-                                    prev[b] = v
-                                    frame[b] = v
-                                }
-                            } else {
-                                System.arraycopy(delta, 0, frame, 0, frameSize)
-                            }
-                            queue.put(frame)
-                        }
-                    }
-                }
-            } catch (_: InterruptedException) {
-                // Stopped cleanly
-            } catch (e: Exception) {
-                Log.w(TAG, "Frame decoder ended early", e)
-            } finally {
-                if (!stopFlag.get()) {
-                    queue.offer(eofSentinel)
-                }
-            }
-        }, "UnboundDrawerAnim").apply {
-            isDaemon = true
-            priority = Thread.NORM_PRIORITY - 1
-            start()
-        }
-        decoderThread = thread
+        val player = media
+        media = null
+        player?.release()
+        focus?.let { audio?.abandonAudioFocusRequest(it) }
+        focus = null
+        container.removeCallbacks(tick)
+        frames?.close()
+        frames = null
+        frame = null
+        paint.shader = null
+        shaders.clear()
+        video.setEmpty()
+        for (icon in icons) icon.setDrawerMovie(null)
+        icons.clear()
     }
 }

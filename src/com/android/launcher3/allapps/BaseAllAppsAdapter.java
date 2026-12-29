@@ -273,13 +273,6 @@ public abstract class BaseAllAppsAdapter<T extends Context & ActivityContext> ex
         }
     }
 
-    @Nullable
-    protected DrawerEasterEgg mEasterEgg;
-
-    public void setEasterEgg(@Nullable DrawerEasterEgg controller) {
-        mEasterEgg = controller;
-    }
-
     @Override
     public void onBindViewHolder(ViewHolder holder, int position) {
         holder.itemView.setVisibility(View.VISIBLE);
@@ -290,9 +283,6 @@ public abstract class BaseAllAppsAdapter<T extends Context & ActivityContext> ex
                 icon.reset();
                 icon.applyFromApplicationInfo(adapterItem.itemInfo);
                 icon.setOnFocusChangeListener(mIconFocusListener);
-                if (mEasterEgg != null && mEasterEgg.isActive()) {
-                    mEasterEgg.bindView(icon);
-                }
                 if (mApps.hasSearchResults() && position == 0 && mAdapterProvider != null) {
                     mAdapterProvider.onBindView(holder, position);
                 }
