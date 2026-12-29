@@ -48,6 +48,11 @@ class About : Activity() {
     private var versionTapCount = 0
     private var lastVersionTapAt = 0L
 
+    override fun onResume() {
+        super.onResume()
+        activating = false
+    }
+
     override fun onPause() {
         countdown?.cancel()
         countdown = null
@@ -71,20 +76,9 @@ class About : Activity() {
             countdown = Toast.makeText(applicationContext,message,Toast.LENGTH_SHORT).also { it.show() }
         } else {
             activating = true
-            com.android.launcher3.allapps.DrawerEasterEgg.arm()
             versionTapCount = 0
             lastVersionTapAt = 0L
-            val launch = Intent(this, com.android.launcher3.Launcher::class.java)
-                .setAction(Intent.ACTION_MAIN)
-                .addCategory(Intent.CATEGORY_HOME)
-                .addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP
-                )
-                .putExtra(com.android.launcher3.allapps.DrawerEasterEgg.EXTRA_TRIGGER, true)
-            open(launch)
-            finish()
+            open(Intent(this, EasterEgg::class.java))
         }
     }
 

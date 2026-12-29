@@ -348,24 +348,10 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
         mSkipUserBadge = skipUserBadge;
     }
 
-    private com.android.launcher3.allapps.DrawerEasterEgg mDrawerMovie;
-
-    public void setDrawerMovie(com.android.launcher3.allapps.DrawerEasterEgg movie) {
-        if (mDrawerMovie != movie) {
-            mDrawerMovie = movie;
-            invalidate();
-        }
-    }
-
-    protected boolean drawDrawerMovie(Canvas canvas) {
-        return mDrawerMovie != null && mIcon != null && mDrawerMovie.draw(this, canvas, mIcon);
-    }
-
     /**
      * Resets the view so it can be recycled.
      */
     public void reset() {
-        setDrawerMovie(null);
         mDotInfo = null;
         mDotParams.dotColor = Color.TRANSPARENT;
         mDotParams.appColor = Color.TRANSPARENT;
@@ -756,7 +742,6 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
 
     @Override
     public void onDraw(Canvas canvas) {
-        if (drawDrawerMovie(canvas)) return;
         super.onDraw(canvas);
         drawDotIfNecessary(canvas);
         drawRunningAppIndicatorIfNecessary(canvas);
