@@ -15,16 +15,13 @@
  */
 package com.android.launcher3.util;
 
-import android.os.Build;
-import android.window.OnBackAnimationCallback;
+import com.android.launcher3.LauncherBackCallback;
 
-import androidx.annotation.RequiresApi;
 
 /**
- * Extension of {@link OnBackAnimationCallback} that allows a check to determine
+ * Extension of {@link LauncherBackCallback} that allows a check to determine
  * if this callback supports handling back or not
  */
-@RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-public interface BackPressHandler extends OnBackAnimationCallback {
+public interface BackPressHandler extends LauncherBackCallback {
     boolean canHandleBack();
 }

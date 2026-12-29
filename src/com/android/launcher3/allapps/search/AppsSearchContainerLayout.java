@@ -85,16 +85,32 @@ public class AppsSearchContainerLayout extends ExtendedEditText
                 getResources().getDimensionPixelSize(R.dimen.all_apps_search_bar_content_overlap);
     }
 
+    private boolean mUpdateListenerRegistered;
+
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        mAppsView.getAppsStore().addUpdateListener(this);
+        registerAppsUpdateListener();
     }
 
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
-        mAppsView.getAppsStore().removeUpdateListener(this);
+        unregisterAppsUpdateListener();
+    }
+
+    private void registerAppsUpdateListener() {
+        if (mAppsView != null && !mUpdateListenerRegistered) {
+            mAppsView.getAppsStore().addUpdateListener(this);
+            mUpdateListenerRegistered = true;
+        }
+    }
+
+    private void unregisterAppsUpdateListener() {
+        if (mAppsView != null && mUpdateListenerRegistered) {
+            mAppsView.getAppsStore().removeUpdateListener(this);
+            mUpdateListenerRegistered = false;
+        }
     }
 
     @Override
@@ -135,6 +151,9 @@ public class AppsSearchContainerLayout extends ExtendedEditText
         mSearchBarController.initialize(
                 new DefaultAppSearchAlgorithm(getContext(), true),
                 this, mLauncher, this);
+        if (isAttachedToWindow()) {
+            registerAppsUpdateListener();
+        }
     }
 
     @Override
@@ -173,7 +192,8 @@ public class AppsSearchContainerLayout extends ExtendedEditText
 
     @Override
     public void onSearchResult(String query, ArrayList<AdapterItem> items) {
-        if (query.equalsIgnoreCase(getContext().getString(R.string.private_space_label))) {
+        if (com.android.launcher3.Flags.enablePrivateSpace()
+                && query.equalsIgnoreCase(getContext().getString(R.string.private_space_label))) {
             privateSpaceQuery();
             return;
         }

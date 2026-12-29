@@ -229,7 +229,7 @@ public class GridSizeMigrationDBController {
 
         List<Integer> idsInUse = dstWorkspaceItems.stream().map(entry -> entry.id).collect(
                 Collectors.toList());
-        idsInUse.addAll(dstHotseatItems.stream().map(entry -> entry.id).toList());
+        idsInUse.addAll(dstHotseatItems.stream().map(entry -> entry.id).collect(java.util.stream.Collectors.toList()));
 
         // Migrate hotseat
         solveHotseatPlacement(helper, destHotseatSize,
@@ -259,7 +259,7 @@ public class GridSizeMigrationDBController {
         int screenId = destReader.mLastScreenId + 1;
         while (!workspaceToBeAdded.isEmpty()) {
             solveGridPlacement(helper, srcReader, destReader, screenId, trgX, trgY,
-                    workspaceToBeAdded, srcWorkspaceItems.stream().map(entry -> entry.id).toList());
+                    workspaceToBeAdded, srcWorkspaceItems.stream().map(entry -> entry.id).collect(java.util.stream.Collectors.toList()));
             screenId++;
         }
 

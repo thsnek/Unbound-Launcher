@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="unbound_core_background">#121216</color>
+
+    <!-- Native Material 3 dynamic theme for Welcome and Updates screens -->
+    <style name="UnboundCore.MaterialTheme" parent="@style/Theme.Material3.DynamicColors.DayNight.NoActionBar">
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:enforceNavigationBarContrast">false</item>
+    </style>
+
+    <!-- Default launcher setup -->
+    <string name="core_set_default_launcher_title">Set as default launcher</string>
+    <string name="core_set_default_launcher_summary">Make Unbound Core your default home app</string>
+    <string name="core_welcome_description">A standalone, minimal Android launcher based on LineageOS Trebuchet. Set Unbound Core as your default home app to get started.</string>
+    <string name="core_welcome_not_now">Open settings</string>
+    <string name="core_welcome_hint">You can set Unbound Core as your default launcher anytime from Home settings.</string>
+    <string name="core_default_settings_unavailable">Unable to open default launcher settings.</string>
+
+    <!-- About page -->
+    <string name="core_about_title">About</string>
+    <string name="core_about_version_format">Version %1$s (build %2$d)</string>
+    <string name="core_about_description">Standalone, minimal edition of Unbound based on LineageOS Trebuchet.</string>
+    <string name="core_about_upstream_title">Upstream base</string>
+    <string name="core_about_upstream_summary">LineageOS 22.2 · Android 15</string>
+    <string name="core_about_check_updates_title">Check for updates</string>
+    <string name="core_about_check_updates_summary">Check GitHub Releases for Unbound Core updates</string>
+    <string name="core_about_source_code_title">Source code</string>
+    <string name="core_about_source_code_summary">View the Unbound Core branch on GitHub</string>
+    <string name="core_about_report_issue_title">Report an issue</string>
+    <string name="core_about_report_issue_summary">Submit a bug report or feedback on GitHub</string>
+    <string name="core_about_licenses_title">Open-source licenses &amp; credits</string>
+    <string name="core_about_licenses_summary">LineageOS, Trebuchet, AOSP and third-party libraries</string>
+    <string name="core_no_browser">No browser or compatible app available to open this link.</string>
+
+    <!-- Updates screen -->
+    <string name="core_updates_title">Updates</string>
+    <string name="core_updates_checking">Checking GitHub Releases…</string>
+    <string name="core_updates_up_to_date">You’re up to date</string>
+    <string name="core_updates_empty">No Unbound Core release published yet</string>
+    <string name="core_updates_available">Update available</string>
+    <string name="core_updates_downloading">Downloading…</string>
+    <string name="core_updates_verifying">Verifying update…</string>
+    <string name="core_updates_cancelled">Download cancelled</string>
+    <string name="core_updates_ready">Ready to install</string>
+    <string name="core_updates_check_again">Check again</string>
+    <string name="core_updates_download">Download update</string>
+    <string name="core_updates_install">Install update</string>
+    <string name="core_updates_cancel">Cancel</string>
+    <string name="core_updates_retry">Retry</string>
+    <string name="core_updates_no_checks_yet">No successful checks yet</string>
+    <string name="core_updates_installer_error">Android could not open the package installer or installation settings.</string>
+</resources>

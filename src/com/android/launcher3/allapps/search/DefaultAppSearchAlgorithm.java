@@ -98,11 +98,23 @@ public class DefaultAppSearchAlgorithm implements SearchAlgorithm<AdapterItem> {
 
         int resultCount = 0;
         int total = apps.size();
-        UserManager userManager = UserManager.get(context);
+        UserManager userManager = context.getSystemService(UserManager.class);
         for (int i = 0; i < total && resultCount < MAX_RESULTS_COUNT; i++) {
             AppInfo info = apps.get(i);
-            if (userManager.isQuietModeEnabled(info.user)) {
+            if (info == null || info.title == null) {
                 continue;
+            }
+            if ((info.runtimeStatusFlags & AppInfo.FLAG_DISABLED_QUIET_USER) != 0) {
+                continue;
+            }
+            if (userManager != null && info.user != null) {
+                try {
+                    if (userManager.isQuietModeEnabled(info.user)) {
+                        continue;
+                    }
+                } catch (RuntimeException ignored) {
+                    // Non-system launchers may not have permission to query other profiles.
+                }
             }
             if (StringMatcherUtility.matches(queryTextLower, info.title.toString(), matcher)) {
                 result.add(AdapterItem.asApp(info));

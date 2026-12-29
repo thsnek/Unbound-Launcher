@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.preference.PreferenceScreen
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:title="@string/core_about_title">
+
+    <Preference
+        android:key="core_about_header"
+        android:layout="@layout/core_about_header"
+        android:persistent="false"
+        android:selectable="false" />
+
+    <Preference
+        android:key="core_about_upstream"
+        android:persistent="false"
+        android:selectable="false"
+        android:summary="@string/core_about_upstream_summary"
+        android:title="@string/core_about_upstream_title"
+        app:iconSpaceReserved="false" />
+
+    <Preference
+        android:key="core_about_updates"
+        android:persistent="false"
+        android:summary="@string/core_about_check_updates_summary"
+        android:title="@string/core_about_check_updates_title"
+        app:iconSpaceReserved="false" />
+
+    <Preference
+        android:key="core_about_source"
+        android:persistent="false"
+        android:summary="@string/core_about_source_code_summary"
+        android:title="@string/core_about_source_code_title"
+        app:iconSpaceReserved="false" />
+
+    <Preference
+        android:key="core_about_issue"
+        android:persistent="false"
+        android:summary="@string/core_about_report_issue_summary"
+        android:title="@string/core_about_report_issue_title"
+        app:iconSpaceReserved="false" />
+
+    <Preference
+        android:key="core_about_licenses"
+        android:persistent="false"
+        android:summary="@string/core_about_licenses_summary"
+        android:title="@string/core_about_licenses_title"
+        app:iconSpaceReserved="false" />
+
+</androidx.preference.PreferenceScreen>

@@ -153,8 +153,6 @@ import android.view.WindowManager.LayoutParams;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.animation.OvershootInterpolator;
 import android.widget.Toast;
-import android.window.BackEvent;
-import android.window.OnBackAnimationCallback;
 
 import androidx.annotation.CallSuper;
 import androidx.annotation.NonNull;
@@ -635,7 +633,7 @@ public class Launcher extends StatefulActivity<LauncherState>
     }
 
     /**
-     * Provide {@link OnBackAnimationCallback} in below order:
+     * Provide {@link LauncherBackCallback} in below order:
      * <ol>
      *  <li> auto cancel action mode handler
      *  <li> drag handler
@@ -651,8 +649,7 @@ public class Launcher extends StatefulActivity<LauncherState>
      * Note that state handler will always be handling the back press event if the previous 3 don't.
      */
     @NonNull
-    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-    protected OnBackAnimationCallback getOnBackAnimationCallback() {
+    protected LauncherBackCallback getLauncherBackCallback() {
         // #1 auto cancel action mode handler
         if (isInAutoCancelActionMode()) {
             return this::finishAutoCancelActionMode;
@@ -678,9 +675,9 @@ public class Launcher extends StatefulActivity<LauncherState>
         }
 
         // #5 state handler
-        return new OnBackAnimationCallback() {
+        return new LauncherBackCallback() {
             @Override
-            public void onBackStarted(BackEvent backEvent) {
+            public void onBackStarted(float progress) {
                 Launcher.this.onBackStarted();
             }
 
@@ -690,9 +687,9 @@ public class Launcher extends StatefulActivity<LauncherState>
             }
 
             @Override
-            public void onBackProgressed(@NonNull BackEvent backEvent) {
+            public void onBackProgressed(float progress) {
                 mStateManager.getState().onBackProgressed(
-                        Launcher.this, backEvent.getProgress());
+                        Launcher.this, progress);
             }
 
             @Override
@@ -2124,9 +2121,8 @@ public class Launcher extends StatefulActivity<LauncherState>
     }
 
     @Override
-    @TargetApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     public void onBackPressed() {
-        getOnBackAnimationCallback().onBackInvoked();
+        getLauncherBackCallback().onBackInvoked();
     }
 
     protected void onBackStarted() {
@@ -2281,7 +2277,7 @@ public class Launcher extends StatefulActivity<LauncherState>
     @Override
     public void bindItems(final List<ItemInfo> items, final boolean forceAnimateIcons) {
         bindInflatedItems(items.stream().map(i -> Pair.create(
-                i, getItemInflater().inflateItem(i, getModelWriter()))).toList(),
+                i, getItemInflater().inflateItem(i, getModelWriter()))).collect(java.util.stream.Collectors.toList()),
                 forceAnimateIcons ? new AnimatorSet() : null);
     }
 

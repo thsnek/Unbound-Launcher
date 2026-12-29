@@ -313,8 +313,8 @@ public class SettingsActivity extends FragmentActivity
                         // Launcher supports rotation by default. No need to show this setting.
                         return false;
                     }
-                    if (!getContext().getResources().getBoolean(
-                            com.android.internal.R.bool.config_supportAutoRotation)) {
+                    if (!requireContext().getPackageManager().hasSystemFeature(
+                            android.content.pm.PackageManager.FEATURE_SCREEN_LANDSCAPE)) {
                         // Not supported by the device, hide setting.
                         return false;
                     }
@@ -350,7 +350,7 @@ public class SettingsActivity extends FragmentActivity
                     );
                     return !info.isTablet(info.realBounds);
                 case KEY_MINUS_ONE:
-                    return LineageUtils.isPackageEnabled(getActivity(), SEARCH_PACKAGE);
+                    return false; // Feed integration requires Quickstep.
 
                 case KEY_TRUST_APPS:
                     preference.setOnPreferenceClickListener(p -> {
@@ -364,14 +364,59 @@ public class SettingsActivity extends FragmentActivity
                     return true;
 
                 case KEY_SUGGESTIONS:
-                    return LineageUtils.isPackageEnabled(getActivity(), SUGGESTIONS_PACKAGE);
+                    return preference.getIntent() != null && preference.getIntent().resolveActivity(
+                            requireContext().getPackageManager()) != null;
+
+                case "core_default_launcher":
+                    preference.setOnPreferenceClickListener(p -> {
+                        DefaultLauncherHelper.requestDefaultLauncher(
+                                this, DefaultLauncherHelper.REQ_DEFAULT_LAUNCHER);
+                        return true;
+                    });
+                    return !DefaultLauncherHelper.isDefaultLauncher(requireContext());
+
+                case "core_about":
+                    try {
+                        android.content.pm.PackageInfo pkg = requireContext().getPackageManager()
+                                .getPackageInfo(requireContext().getPackageName(), 0);
+                        preference.setSummary(getString(R.string.core_about_version_format,
+                                pkg.versionName != null ? pkg.versionName : "",
+                                pkg.getLongVersionCode()));
+                    } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {
+                        // Keep default summary empty
+                    }
+                    preference.setOnPreferenceClickListener(p -> {
+                        startActivity(new Intent(requireContext(), AboutActivity.class));
+                        return true;
+                    });
+                    return true;
             }
             return true;
         }
 
         @Override
+        public void onActivityResult(int requestCode, int resultCode, Intent data) {
+            super.onActivityResult(requestCode, resultCode, data);
+            if (requestCode == DefaultLauncherHelper.REQ_DEFAULT_LAUNCHER) {
+                syncDefaultLauncherPreference();
+                if (DefaultLauncherHelper.isDefaultLauncher(requireContext())) {
+                    DefaultLauncherHelper.openHome(requireContext());
+                    requireActivity().finish();
+                }
+            }
+        }
+
+        private void syncDefaultLauncherPreference() {
+            Preference pref = findPreference("core_default_launcher");
+            if (pref != null) {
+                pref.setVisible(!DefaultLauncherHelper.isDefaultLauncher(requireContext()));
+            }
+        }
+
+        @Override
         public void onResume() {
             super.onResume();
+            syncDefaultLauncherPreference();
 
             if (isAdded() && !mPreferenceHighlighted) {
                 PreferenceHighlighter highlighter = createHighlighter();

@@ -285,13 +285,21 @@ public class LauncherAppState implements SafeCloseable {
         @Override
         public void onSystemIconStateChanged(String iconState) {
             IconShape.INSTANCE.get(mContext).pickBestShape(mContext);
-            refreshAndReloadLauncher();
+            LauncherIcons.clearPool(mContext);
+            mIconCache.invalidateIconCache(
+                    mInvariantDeviceProfile.fillResIconDpi, mInvariantDeviceProfile.iconBitmapSize);
+            mModel.forceReload();
             LauncherPrefs.get(mContext).put(ICON_STATE, iconState);
         }
 
         void verifyIconChanged() {
             String iconState = mIconProvider.getSystemIconState();
-            if (!iconState.equals(LauncherPrefs.get(mContext).get(ICON_STATE))) {
+            String savedState = LauncherPrefs.get(mContext).get(ICON_STATE);
+            if (android.text.TextUtils.isEmpty(savedState)) {
+                LauncherPrefs.get(mContext).put(ICON_STATE, iconState);
+                return;
+            }
+            if (!iconState.equals(savedState)) {
                 onSystemIconStateChanged(iconState);
             }
         }

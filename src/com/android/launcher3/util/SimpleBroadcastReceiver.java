@@ -87,7 +87,11 @@ public class SimpleBroadcastReceiver extends BroadcastReceiver {
     @AnyThread
     private void registerInternal(
             Context context, @Nullable Runnable completionCallback, String... actions) {
-        context.registerReceiver(this, getFilter(actions));
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(this, getFilter(actions), Context.RECEIVER_EXPORTED);
+        } else {
+            context.registerReceiver(this, getFilter(actions));
+        }
         if (completionCallback != null) {
             completionCallback.run();
         }
@@ -121,11 +125,18 @@ public class SimpleBroadcastReceiver extends BroadcastReceiver {
     @AnyThread
     public void registerPkgActions(Context context, @Nullable String pkg, String... actions) {
         if (Looper.myLooper() == mHandler.getLooper()) {
-            context.registerReceiver(this, getPackageFilter(pkg, actions));
+            registerPkgActionsInternal(context, pkg, actions);
         } else {
-            mHandler.post(() -> {
-                context.registerReceiver(this, getPackageFilter(pkg, actions));
-            });
+            mHandler.post(() -> registerPkgActionsInternal(context, pkg, actions));
+        }
+    }
+
+    @AnyThread
+    private void registerPkgActionsInternal(Context context, @Nullable String pkg, String... actions) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(this, getPackageFilter(pkg, actions), Context.RECEIVER_EXPORTED);
+        } else {
+            context.registerReceiver(this, getPackageFilter(pkg, actions));
         }
     }
 

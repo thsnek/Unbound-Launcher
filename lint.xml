@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lint>
+    <!-- AutoInstallsLayout reads these by literal XML namespace, not as styleable
+         attributes. Changing to res-auto breaks the default hotseat and widgets. -->
+    <issue id="ResAuto">
+        <ignore regexp="res/xml/default_workspace_[0-9]+x[0-9]+\.xml"/>
+    </issue>
+</lint>

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="256" height="256" role="img" aria-label="Unbound Core logo">
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="#121216"/>
+  <path fill="#FFFFFF" d="M450,360 H362 A152,152 0,0 0,362,664 H450 V554 H362 A42,42 0,0 1,362,470 H450 Z"/>
+  <path fill="#A0A0AA" d="M574,360 H662 A152,152 0,0 1,662,664 H574 V554 H662 A42,42 0,0 0,662,470 H574 Z"/>
+</svg>

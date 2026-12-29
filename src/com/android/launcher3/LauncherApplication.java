@@ -33,6 +33,10 @@ public class LauncherApplication extends Application {
         MainProcessInitializer.initialize(this);
     }
 
+    public static LauncherAppComponent.Builder newComponentBuilder() {
+        return DaggerLauncherAppComponent.builder();
+    }
+
     public LauncherAppComponent getAppComponent() {
         if (mAppComponent == null) {
             synchronized (this) {
@@ -41,7 +45,7 @@ public class LauncherApplication extends Application {
                 if (mAppComponent == null) {
                     // Initialize the dagger component on demand as content providers can get
                     // accessed before the Launcher application (b/36917845#comment4)
-                    initDaggerComponent(DaggerLauncherAppComponent.builder());
+                    initDaggerComponent(newComponentBuilder());
                 }
             }
         }

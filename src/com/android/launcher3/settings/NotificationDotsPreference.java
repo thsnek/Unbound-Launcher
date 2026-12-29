@@ -175,7 +175,18 @@ public class NotificationDotsPreference extends Preference
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     .putExtra(EXTRA_FRAGMENT_HIGHLIGHT_KEY, cn.flattenToString())
                     .putExtra(EXTRA_SHOW_FRAGMENT_ARGS, showFragmentArgs);
-            getActivity().startActivity(intent);
+            try {
+                startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS)
+                        .putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                                cn.flattenToString()));
+            } catch (RuntimeException unavailable) {
+                try {
+                    startActivity(intent);
+                } catch (RuntimeException ignored) {
+                    android.widget.Toast.makeText(requireContext(), R.string.activity_not_found,
+                            android.widget.Toast.LENGTH_LONG).show();
+                }
+            }
         }
     }
 }

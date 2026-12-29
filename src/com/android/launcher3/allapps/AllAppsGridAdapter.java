@@ -176,7 +176,11 @@ public class AllAppsGridAdapter<T extends Context & ActivityContext> extends
 
         @Override
         protected int incrementTotalHeight(Adapter adapter, int position, int heightUntilLastPos) {
-            AllAppsGridAdapter.AdapterItem item = mApps.getAdapterItems().get(position);
+            List<AdapterItem> items = mApps.getAdapterItems();
+            if (position < 0 || position >= items.size()) {
+                return heightUntilLastPos;
+            }
+            AllAppsGridAdapter.AdapterItem item = items.get(position);
             // only account for the first icon in the row since they are the same size within a row
             return (isIconViewType(item.viewType) && item.rowAppIndex != 0)
                     ? heightUntilLastPos
