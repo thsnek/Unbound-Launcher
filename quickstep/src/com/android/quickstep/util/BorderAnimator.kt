@@ -16,11 +16,13 @@
 package com.android.quickstep.util
 
 import android.animation.Animator
+import android.animation.ObjectAnimator
 import android.annotation.ColorInt
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
+import android.util.IntProperty
 import android.view.View
 import android.view.View.OnLayoutChangeListener
 import android.view.animation.Interpolator
@@ -58,12 +60,26 @@ private constructor(
             alpha = 0
         }
     private var runningBorderAnimation: Animator? = null
+    private var runningColorAnimation: Animator? = null
 
     companion object {
         const val DEFAULT_BORDER_COLOR = Color.WHITE
-        private const val DEFAULT_APPEARANCE_ANIMATION_DURATION_MS = 300L
-        private const val DEFAULT_DISAPPEARANCE_ANIMATION_DURATION_MS = 133L
-        private val DEFAULT_INTERPOLATOR = Interpolators.EMPHASIZED_DECELERATE
+        const val DEFAULT_APPEARANCE_ANIMATION_DURATION_MS = 300L
+        const val DEFAULT_DISAPPEARANCE_ANIMATION_DURATION_MS = 133L
+        val DEFAULT_INTERPOLATOR = Interpolators.EMPHASIZED_DECELERATE
+
+        /** Property used to animate the border color change in `setBorderColor()`. */
+        private val BORDER_COLOR_PROPERTY: IntProperty<BorderAnimator> =
+            object : IntProperty<BorderAnimator>("color") {
+                override fun setValue(animator: BorderAnimator, color: Int) {
+                    animator.borderPaint.color = color
+                    animator.updateOutline()
+                }
+
+                override fun get(animator: BorderAnimator): Int {
+                    return animator.borderPaint.color
+                }
+            }
 
         /**
          * Creates a BorderAnimator that simply draws the border outside the bound of the target
@@ -114,6 +130,8 @@ private constructor(
          *
          * @param borderRadiusPx the radius of the border's corners, in pixels
          * @param borderWidthPx the width of the border, in pixels
+         * @param borderStrokePx the stroke width used to paint the border, in pixels. If smaller
+         *   than border width, it gets drawn at the outside edge of the border.
          * @param boundsBuilder callback to update the border bounds
          * @param targetView the view that will be drawing the border
          * @param contentView the view around which the border will be drawn. this view will be
@@ -128,6 +146,7 @@ private constructor(
         fun createScalingBorderAnimator(
             @Px borderRadiusPx: Int,
             @Px borderWidthPx: Int,
+            @Px borderStrokePx: Int,
             boundsBuilder: (rect: Rect?) -> Unit,
             targetView: View,
             contentView: View,
@@ -139,7 +158,13 @@ private constructor(
             return BorderAnimator(
                 borderRadiusPx,
                 borderColor,
-                ScalingParams(borderWidthPx, boundsBuilder, targetView, contentView),
+                ScalingParams(
+                    borderWidthPx,
+                    borderStrokePx,
+                    boundsBuilder,
+                    targetView,
+                    contentView,
+                ),
                 appearanceDurationMs,
                 disappearanceDurationMs,
                 interpolator,
@@ -151,7 +176,7 @@ private constructor(
         val interpolatedProgress = interpolator.getInterpolation(borderAnimationProgress.value)
         borderAnimationParams.animationProgress = interpolatedProgress
         borderPaint.alpha = (255 * interpolatedProgress).roundToInt()
-        borderPaint.strokeWidth = borderAnimationParams.borderWidth
+        borderPaint.strokeWidth = borderAnimationParams.borderStroke
         borderAnimationParams.targetView.invalidate()
     }
 
@@ -170,7 +195,7 @@ private constructor(
                 /* bottom= */ borderBounds.bottom - alignmentAdjustment,
                 /* rx= */ radius,
                 /* ry= */ radius,
-                /* paint= */ borderPaint
+                /* paint= */ borderPaint,
             )
         }
     }
@@ -188,6 +213,10 @@ private constructor(
                 runningBorderAnimation = null
                 if (!isAppearing) {
                     borderAnimationParams.onHideBorder()
+
+                    // End the color border color animation immediately if the border is no longer
+                    // visible.
+                    runningColorAnimation?.end()
                 }
             }
         }
@@ -206,12 +235,43 @@ private constructor(
         borderAnimationProgress.updateValue(if (visible) 1f else 0f)
         if (!visible) {
             borderAnimationParams.onHideBorder()
+            runningColorAnimation?.end()
+        }
+    }
+
+    /**
+     * Updates the color to be used to draw the border controller by this animator. The color update
+     * is animated.
+     */
+    fun setBorderColor(@ColorInt borderColor: Int) {
+        if (borderPaint.color == borderColor) {
+            return
+        }
+
+        // If the border is hidden, just update the border paint color - the new color will be used
+        // once the border becomes visible.
+        if (borderAnimationParams.animationProgress == 0f) {
+            borderPaint.color = borderColor
+            return
+        }
+
+        // Animate the color change.
+        ObjectAnimator.ofArgb(this, BORDER_COLOR_PROPERTY, borderColor).apply {
+            duration = appearanceDurationMs
+            interpolator = this@BorderAnimator.interpolator
+            doOnStart {
+                runningColorAnimation?.cancel()
+                runningColorAnimation = this
+            }
+            doOnEnd { runningColorAnimation = null }
+            start()
         }
     }
 
     /** Params for handling different target view layout situations. */
     private abstract class BorderAnimationParams(
         @field:Px @param:Px val borderWidthPx: Int,
+        @field:Px @param:Px val borderStrokePx: Int,
         private val boundsBuilder: (rect: Rect) -> Unit,
         val targetView: View,
     ) {
@@ -222,12 +282,12 @@ private constructor(
         abstract val alignmentAdjustmentInset: Int
         abstract val radiusAdjustment: Float
 
-        val borderWidth: Float
-            get() = borderWidthPx * animationProgress
+        val borderStroke: Float
+            get() = borderStrokePx * animationProgress
 
         val alignmentAdjustment: Float
             // Outset the border by half the width to create an outwards-growth animation
-            get() = -borderWidth / 2f + alignmentAdjustmentInset
+            get() = -borderStroke / 2f + alignmentAdjustmentInset
 
         open fun onShowBorder() {
             if (layoutChangeListener == null) {
@@ -253,7 +313,7 @@ private constructor(
         @Px borderWidthPx: Int,
         boundsBuilder: (Rect) -> Unit,
         targetView: View,
-    ) : BorderAnimationParams(borderWidthPx, boundsBuilder, targetView) {
+    ) : BorderAnimationParams(borderWidthPx, borderWidthPx, boundsBuilder, targetView) {
         override val alignmentAdjustmentInset = 0
         override val radiusAdjustment: Float
             get() = -alignmentAdjustment
@@ -265,12 +325,13 @@ private constructor(
      */
     private class ScalingParams(
         @Px borderWidthPx: Int,
+        @Px borderStrokePx: Int,
         boundsBuilder: (rect: Rect?) -> Unit,
         targetView: View,
         private val contentView: View,
-    ) : BorderAnimationParams(borderWidthPx, boundsBuilder, targetView) {
+    ) : BorderAnimationParams(borderWidthPx, borderStrokePx, boundsBuilder, targetView) {
         // Inset the border since we are scaling the container up
-        override val alignmentAdjustmentInset = borderWidthPx
+        override val alignmentAdjustmentInset = borderStrokePx
         override val radiusAdjustment: Float
             // Increase the radius since we are scaling the container up
             get() = alignmentAdjustment

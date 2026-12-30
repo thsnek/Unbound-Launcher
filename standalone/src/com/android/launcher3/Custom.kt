@@ -120,8 +120,17 @@ object Custom {
         return if (drawableId != 0) res.getDrawable(drawableId, null) else null
     }
 
+    @JvmStatic fun hasIconOverride(c: Context, info: ItemInfoWithIcon): Boolean {
+        val component = key(info) ?: return false
+        val p = prefs(c)
+        val pack = p.getString("ub_pack", "") ?: ""
+        val shape = p.getString("ub_shape", "System") ?: "System"
+        val file = p.getString("ub_image_$component", null)
+        return pack.isNotEmpty() || file != null || shape != "System"
+    }
+
     @JvmStatic fun icon(view: BubbleTextView, info: ItemInfoWithIcon, original: FastBitmapDrawable): FastBitmapDrawable {
-        if (info.usingLowResIcon()) return original
+        if (info.bitmap.isLowRes) return original
         val component = key(info) ?: return original
         val c = view.context.applicationContext
         val p = prefs(c)
@@ -131,7 +140,7 @@ object Custom {
         if (pack.isEmpty() && file == null && shape == "System") return original
         val targetSize = InvariantDeviceProfile.INSTANCE.get(c).iconBitmapSize.coerceIn(96, 192)
         val id = "$component/$pack/$shape/${file.orEmpty()}/${info.bitmap.color}/${info.bitmap.flags}/$targetSize"
-        cache.get(id)?.let { return FastBitmapDrawable(it).apply { setIsDisabled(info.isDisabled) } }
+        cache.get(id)?.let { return FastBitmapDrawable(it).apply { isDisabled = info.isDisabled } }
         if (pending.containsKey(id)) {
             pending[id]!!.add(java.lang.ref.WeakReference(view))
             return original

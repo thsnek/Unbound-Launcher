@@ -41,13 +41,14 @@ internal fun Context.preview(row: AppRow, draft: Bitmap? = null, reset: Boolean 
                              size: Int = 192): Drawable {
     val cached = LauncherAppState.getInstance(applicationContext).iconCache
         .peekInMemoryEntry(row.entry.componentName,Process.myUserHandle())?.bitmap
-        ?.takeUnless { it.isNullOrLowRes }
+        ?.takeUnless { it.isLowRes }
     val prefs = Custom.prefs(this)
     val pack = prefs.getString("ub_pack","").orEmpty()
     val shape = prefs.getString("ub_shape","System").orEmpty()
     val image = draft ?: if (reset) null else row.image?.let { BitmapFactory.decodeFile(File(filesDir,it).path) }
     if (image == null && pack.isEmpty() && shape == "System") {
-        val themed = prefs.getBoolean("pref_allapps_themed_icons",false) && Themes.isThemedIconEnabled(this)
+        val themed = prefs.getBoolean("pref_allapps_themed_icons",false) &&
+            com.android.launcher3.graphics.ThemeManager.INSTANCE[this].isMonoThemeEnabled
         return cached?.newIcon(this,if (themed) BitmapInfo.FLAG_THEMED else 0)
             ?: row.entry.getIcon(0)
     }

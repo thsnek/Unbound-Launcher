@@ -21,8 +21,13 @@ import static android.content.Intent.ACTION_PACKAGE_CHANGED;
 import static android.content.Intent.ACTION_PACKAGE_REMOVED;
 import static android.view.Display.DEFAULT_DISPLAY;
 
+import static com.android.launcher3.GestureNavContract.EXTRA_GESTURE_CONTRACT;
 import static com.android.launcher3.config.FeatureFlags.SEPARATE_RECENTS_ACTIVITY;
 import static com.android.launcher3.util.Executors.MAIN_EXECUTOR;
+import static com.android.launcher3.util.SimpleBroadcastReceiver.actionsFilter;
+import static com.android.launcher3.util.SimpleBroadcastReceiver.packageFilter;
+import static com.android.quickstep.window.RecentsWindowFlags.enableFallbackOverviewInWindow;
+import static com.android.quickstep.window.RecentsWindowFlags.enableLauncherOverviewInWindow;
 import static com.android.systemui.shared.system.PackageManagerWrapper.ACTION_PREFERRED_ACTIVITY_CHANGED;
 
 import android.content.ActivityNotFoundException;
@@ -40,7 +45,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.UiThread;
 
-import com.android.launcher3.Flags;
+import com.android.app.displaylib.PerDisplayRepository;
+import com.android.launcher3.Launcher;
 import com.android.launcher3.R;
 import com.android.launcher3.dagger.ApplicationContext;
 import com.android.launcher3.dagger.LauncherAppComponent;
@@ -48,7 +54,10 @@ import com.android.launcher3.dagger.LauncherAppSingleton;
 import com.android.launcher3.util.DaggerSingletonObject;
 import com.android.launcher3.util.DaggerSingletonTracker;
 import com.android.launcher3.util.SimpleBroadcastReceiver;
+import com.android.launcher3.views.BaseDragLayer;
 import com.android.quickstep.util.ActiveGestureProtoLogProxy;
+import com.android.quickstep.views.RecentsViewContainer;
+import com.android.quickstep.window.RecentsWindowManager;
 import com.android.systemui.shared.system.PackageManagerWrapper;
 
 import java.io.PrintWriter;
@@ -71,24 +80,26 @@ public final class OverviewComponentObserver {
             new DaggerSingletonObject<>(LauncherAppComponent::getOverviewComponentObserver);
 
     // We register broadcast receivers on main thread to avoid missing updates.
-    private final SimpleBroadcastReceiver mUserPreferenceChangeReceiver =
-            new SimpleBroadcastReceiver(MAIN_EXECUTOR, this::updateOverviewTargets);
-    private final SimpleBroadcastReceiver mOtherHomeAppUpdateReceiver =
-            new SimpleBroadcastReceiver(MAIN_EXECUTOR, this::updateOverviewTargets);
+    private final SimpleBroadcastReceiver mUserPreferenceChangeReceiver;
+    private final SimpleBroadcastReceiver mOtherHomeAppUpdateReceiver;
 
-    private final Context mContext;
+    private final PerDisplayRepository<RecentsWindowManager> mRecentsWindowManagerRepository;
+    private final LauncherActivityInterface mLauncherActivityInterface;
+    private final FallbackActivityInterface mFallbackActivityInterface;
 
-    private final Intent mCurrentHomeIntent;
-    private final Intent mMyHomeIntent;
+    private final Intent mCurrentPrimaryHomeIntent;
+    private final Intent mMyPrimaryHomeIntent;
     private final Intent mFallbackIntent;
     private final SparseIntArray mConfigChangesMap = new SparseIntArray();
     private final String mSetupWizardPkg;
 
     private final List<OverviewChangeListener> mOverviewChangeListeners =
             new CopyOnWriteArrayList<>();
+    private final Context mContext;
 
+    private Intent mLazySecondaryHomeIntent;
     private String mUpdateRegisteredPackage;
-    private BaseContainerInterface mContainerInterface;
+    private BaseContainerInterface mDefaultDisplayContainerInterface;
     private Intent mOverviewIntent;
     private boolean mIsHomeAndOverviewSame;
     private boolean mIsDefaultHome;
@@ -97,18 +108,31 @@ public final class OverviewComponentObserver {
     @Inject
     public OverviewComponentObserver(
             @ApplicationContext Context context,
+            PerDisplayRepository<RecentsWindowManager> recentsWindowManagerRepository,
+            LauncherActivityInterface launcherActivityInterface,
+            FallbackActivityInterface fallbackActivityInterface,
             DaggerSingletonTracker lifecycleTracker) {
         mContext = context;
-        mCurrentHomeIntent = createHomeIntent();
-        mMyHomeIntent = new Intent(mCurrentHomeIntent).setPackage(mContext.getPackageName());
-        ResolveInfo info = context.getPackageManager().resolveActivity(mMyHomeIntent, 0);
+        mUserPreferenceChangeReceiver =
+                new SimpleBroadcastReceiver(context, MAIN_EXECUTOR, this::updateOverviewTargets);
+        mOtherHomeAppUpdateReceiver =
+                new SimpleBroadcastReceiver(context, MAIN_EXECUTOR, this::updateOverviewTargets);
+        mRecentsWindowManagerRepository = recentsWindowManagerRepository;
+        mLauncherActivityInterface = launcherActivityInterface;
+        mFallbackActivityInterface = fallbackActivityInterface;
+        // Set up primary intents
+        mCurrentPrimaryHomeIntent = createHomeIntent();
+        mMyPrimaryHomeIntent = new Intent(mCurrentPrimaryHomeIntent).setPackage(
+                context.getPackageName());
+        ResolveInfo info = context.getPackageManager().resolveActivity(mMyPrimaryHomeIntent, 0);
         ComponentName myHomeComponent =
                 new ComponentName(context.getPackageName(), info.activityInfo.name);
-        mMyHomeIntent.setComponent(myHomeComponent);
+        mMyPrimaryHomeIntent.setComponent(myHomeComponent);
+
         mConfigChangesMap.append(myHomeComponent.hashCode(), info.activityInfo.configChanges);
         mSetupWizardPkg = context.getString(R.string.setup_wizard_pkg);
 
-        ComponentName fallbackComponent = new ComponentName(mContext, RecentsActivity.class);
+        ComponentName fallbackComponent = new ComponentName(context, RecentsActivity.class);
         mFallbackIntent = new Intent(Intent.ACTION_MAIN)
                 .addCategory(Intent.CATEGORY_DEFAULT)
                 .setComponent(fallbackComponent)
@@ -120,10 +144,31 @@ public final class OverviewComponentObserver {
             mConfigChangesMap.append(fallbackComponent.hashCode(), fallbackInfo.configChanges);
         } catch (PackageManager.NameNotFoundException ignored) { /* Impossible */ }
 
-        mUserPreferenceChangeReceiver.register(mContext, ACTION_PREFERRED_ACTIVITY_CHANGED);
+        mUserPreferenceChangeReceiver.register(actionsFilter(ACTION_PREFERRED_ACTIVITY_CHANGED));
         updateOverviewTargets();
 
         lifecycleTracker.addCloseable(this::onDestroy);
+    }
+
+    private Intent getSecondaryHomeIntent() {
+        synchronized (this) {
+            if (mLazySecondaryHomeIntent == null) {
+                // Set up secondary home intent
+                mLazySecondaryHomeIntent = createSecondaryHomeIntent().setPackage(
+                        mContext.getPackageName());
+                ResolveInfo secondaryInfo = mContext.getPackageManager().resolveActivity(
+                        mLazySecondaryHomeIntent, 0);
+                if (secondaryInfo != null) {
+                    ComponentName secondaryComponent = new ComponentName(mContext,
+                            secondaryInfo.activityInfo.name);
+                    mLazySecondaryHomeIntent.setComponent(secondaryComponent);
+                } else {
+                    Log.w(TAG, "Secondary home info not available to construct Intent");
+                    mLazySecondaryHomeIntent.setComponent(mMyPrimaryHomeIntent.getComponent());
+                }
+            }
+            return mLazySecondaryHomeIntent;
+        }
     }
 
     /** Adds a listener for changes in {@link #isHomeAndOverviewSame()} */
@@ -166,19 +211,19 @@ public final class OverviewComponentObserver {
             defaultHome = null;
         }
 
-        mIsDefaultHome = Objects.equals(mMyHomeIntent.getComponent(), defaultHome);
+        mIsDefaultHome = Objects.equals(mMyPrimaryHomeIntent.getComponent(), defaultHome);
 
         // Set assistant visibility to 0 from launcher's perspective, ensures any elements that
         // launcher made invisible become visible again before the new activity control helper
         // becomes active.
-        if (mContainerInterface != null) {
-            mContainerInterface.onAssistantVisibilityChanged(0.f);
+        if (mDefaultDisplayContainerInterface != null) {
+            mDefaultDisplayContainerInterface.onAssistantVisibilityChanged(0.f);
         }
 
-        if (SEPARATE_RECENTS_ACTIVITY.get() || Flags.enableLauncherOverviewInWindow()) {
+        if (SEPARATE_RECENTS_ACTIVITY.get()) {
             mIsDefaultHome = false;
             if (defaultHome == null) {
-                defaultHome = mMyHomeIntent.getComponent();
+                defaultHome = mMyPrimaryHomeIntent.getComponent();
             }
         }
 
@@ -188,25 +233,36 @@ public final class OverviewComponentObserver {
                 + ", mIsDefaultHome=" + mIsDefaultHome);
 
         if (!mIsHomeDisabled && (defaultHome == null || mIsDefaultHome)) {
-            // User default home is same as out home app. Use Overview integrated in Launcher.
-            mContainerInterface = LauncherActivityInterface.INSTANCE;
+            // User default home is same as our home app. Use Overview integrated in Launcher.
+            if (enableLauncherOverviewInWindow.isTrue()) {
+                RecentsWindowManager recentsWindowManager = mRecentsWindowManagerRepository.get(
+                        DEFAULT_DISPLAY);
+                mDefaultDisplayContainerInterface =
+                        recentsWindowManager != null ? recentsWindowManager.getContainerInterface()
+                                : null;
+            } else {
+                mDefaultDisplayContainerInterface = mLauncherActivityInterface;
+            }
             mIsHomeAndOverviewSame = true;
-            mOverviewIntent = mMyHomeIntent;
-            mCurrentHomeIntent.setComponent(mMyHomeIntent.getComponent());
+            mOverviewIntent = mMyPrimaryHomeIntent;
+            mCurrentPrimaryHomeIntent.setComponent(mMyPrimaryHomeIntent.getComponent());
 
             // Remove any update listener as we don't care about other packages.
             unregisterOtherHomeAppUpdateReceiver();
         } else {
             // The default home app is a different launcher. Use the fallback Overview instead.
-
-            if (Flags.enableLauncherOverviewInWindow() || Flags.enableFallbackOverviewInWindow()) {
-                mContainerInterface = FallbackWindowInterface.getInstance();
+            if (enableFallbackOverviewInWindow.isTrue()) {
+                RecentsWindowManager recentsWindowManager = mRecentsWindowManagerRepository.get(
+                        DEFAULT_DISPLAY);
+                mDefaultDisplayContainerInterface =
+                        recentsWindowManager != null ? recentsWindowManager.getContainerInterface()
+                                : null;
             } else {
-                mContainerInterface = FallbackActivityInterface.INSTANCE;
+                mDefaultDisplayContainerInterface = mFallbackActivityInterface;
             }
             mIsHomeAndOverviewSame = false;
             mOverviewIntent = mFallbackIntent;
-            mCurrentHomeIntent.setComponent(defaultHome);
+            mCurrentPrimaryHomeIntent.setComponent(defaultHome);
 
             // User's default home app can change as a result of package updates of this app (such
             // as uninstalling the app or removing the "Launcher" feature in an update).
@@ -218,11 +274,18 @@ public final class OverviewComponentObserver {
                 unregisterOtherHomeAppUpdateReceiver();
 
                 mUpdateRegisteredPackage = defaultHome.getPackageName();
-                mOtherHomeAppUpdateReceiver.registerPkgActions(
-                        mContext, mUpdateRegisteredPackage, ACTION_PACKAGE_ADDED,
-                        ACTION_PACKAGE_CHANGED, ACTION_PACKAGE_REMOVED);
+                mOtherHomeAppUpdateReceiver.register(packageFilter(mUpdateRegisteredPackage,
+                        ACTION_PACKAGE_ADDED, ACTION_PACKAGE_CHANGED, ACTION_PACKAGE_REMOVED));
             }
         }
+        dispatchOverviewState();
+    }
+
+    /**
+     * Updates all change listeners with the current overview state
+     */
+    @UiThread
+    public void dispatchOverviewState() {
         mOverviewChangeListeners.forEach(l -> l.onOverviewTargetChange(mIsHomeAndOverviewSame));
     }
 
@@ -230,13 +293,13 @@ public final class OverviewComponentObserver {
      * Clean up any registered receivers.
      */
     private void onDestroy() {
-        mUserPreferenceChangeReceiver.unregisterReceiverSafely(mContext);
+        mUserPreferenceChangeReceiver.close();
         unregisterOtherHomeAppUpdateReceiver();
     }
 
     private void unregisterOtherHomeAppUpdateReceiver() {
         if (mUpdateRegisteredPackage != null) {
-            mOtherHomeAppUpdateReceiver.unregisterReceiverSafely(mContext);
+            mOtherHomeAppUpdateReceiver.close();
             mUpdateRegisteredPackage = null;
         }
     }
@@ -263,8 +326,8 @@ public final class OverviewComponentObserver {
      *
      * @return the overview intent
      */
-    Intent getOverviewIntentIgnoreSysUiState() {
-        return mIsDefaultHome ? mMyHomeIntent : mOverviewIntent;
+    public Intent getOverviewIntentIgnoreSysUiState() {
+        return mIsDefaultHome ? mMyPrimaryHomeIntent : mOverviewIntent;
     }
 
     /**
@@ -279,24 +342,66 @@ public final class OverviewComponentObserver {
     /**
      * Get the current intent for going to the home activity.
      */
-    public Intent getHomeIntent() {
-        return mCurrentHomeIntent;
+    public Intent getHomeIntent(int displayId) {
+        if (displayId == DEFAULT_DISPLAY) {
+            return mCurrentPrimaryHomeIntent;
+        } else {
+            return getSecondaryHomeIntent();
+        }
     }
 
     /**
-     * Returns true if home and overview are same activity.
+     * Returns true if home and overview are same process.
      */
     public boolean isHomeAndOverviewSame() {
         return mIsHomeAndOverviewSame;
     }
 
     /**
-     * Get the current control helper for managing interactions to the overview container.
+     * Get the current control helper for managing interactions to the overview container for
+     * the given displayId.
      *
-     * @return the current control helper
+     * @param displayId The display id
+     * @return the control helper for the given display
      */
-    public BaseContainerInterface<?,?> getContainerInterface() {
-        return mContainerInterface;
+    @Nullable
+    public BaseContainerInterface<?, ?> getContainerInterface(int displayId) {
+        if (displayId != DEFAULT_DISPLAY) {
+            RecentsWindowManager recentsWindowManager = mRecentsWindowManagerRepository.get(
+                    displayId);
+            return recentsWindowManager != null ? recentsWindowManager.getContainerInterface()
+                    : null;
+        } else {
+            return mDefaultDisplayContainerInterface;
+        }
+    }
+
+    /**
+     * Get the current {@link BaseDragLayer} to support drag-and-drop and popup on the given
+     * displayId
+     *
+     * @param displayId the display id
+     * @return the root view that should handle drag-and-drop and popup for the given display
+     */
+    @Nullable
+    public BaseDragLayer<?> getDragLayer(int displayId) {
+        if (displayId == DEFAULT_DISPLAY && mIsHomeAndOverviewSame) {
+            Launcher launcher = mLauncherActivityInterface.getCreatedContainer();
+            if (launcher != null) {
+                return launcher.getDragLayer();
+            }
+        }
+        BaseContainerInterface<?, ?> containerInterface = getContainerInterface(displayId);
+
+        if (containerInterface == null) {
+            return null;
+        }
+        RecentsViewContainer container = containerInterface.getCreatedContainer();
+
+        if (container == null) {
+            return null;
+        }
+        return container.getDragLayer();
     }
 
     public void dump(PrintWriter pw) {
@@ -305,15 +410,20 @@ public final class OverviewComponentObserver {
         pw.println("  isHomeDisabled=" + mIsHomeDisabled);
         pw.println("  homeAndOverviewSame=" + mIsHomeAndOverviewSame);
         pw.println("  overviewIntent=" + mOverviewIntent);
-        pw.println("  homeIntent=" + mCurrentHomeIntent);
+        pw.println("  homeIntent=" + mCurrentPrimaryHomeIntent);
+        pw.println("  secondaryHomeIntent=" + getSecondaryHomeIntent());
     }
 
     /**
      * Starts the intent for the current home activity.
      */
     public static void startHomeIntentSafely(@NonNull Context context, @Nullable Bundle options,
-            @NonNull String reason) {
-        Intent intent = OverviewComponentObserver.INSTANCE.get(context).getHomeIntent();
+            @NonNull String reason, int displayId) {
+        Intent intent = OverviewComponentObserver.INSTANCE.get(context).getHomeIntent(displayId);
+
+        // Include a GestureNavContract to signal that the workspace reveal animation should play
+        intent.putExtra(EXTRA_GESTURE_CONTRACT, new Bundle());
+
         startHomeIntentSafely(context, intent, options, reason);
     }
 
@@ -347,6 +457,11 @@ public final class OverviewComponentObserver {
     private static Intent createHomeIntent() {
         return new Intent(Intent.ACTION_MAIN)
                 .addCategory(Intent.CATEGORY_HOME)
+                .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+    }
+    private static Intent createSecondaryHomeIntent() {
+        return new Intent(Intent.ACTION_MAIN)
+                .addCategory(Intent.CATEGORY_SECONDARY_HOME)
                 .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     }
 }

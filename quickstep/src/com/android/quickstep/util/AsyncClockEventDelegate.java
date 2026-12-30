@@ -18,7 +18,9 @@ package com.android.quickstep.util;
 import static android.content.Intent.ACTION_TIMEZONE_CHANGED;
 import static android.content.Intent.ACTION_TIME_CHANGED;
 
+import static com.android.launcher3.util.Executors.MAIN_EXECUTOR;
 import static com.android.launcher3.util.Executors.UI_HELPER_EXECUTOR;
+import static com.android.launcher3.util.SimpleBroadcastReceiver.actionsFilter;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -30,6 +32,7 @@ import android.provider.Settings;
 import android.util.ArrayMap;
 import android.widget.TextClock.ClockEventDelegate;
 
+import androidx.annotation.Nullable;
 import androidx.annotation.WorkerThread;
 
 import com.android.launcher3.dagger.ApplicationContext;
@@ -38,7 +41,6 @@ import com.android.launcher3.util.DaggerSingletonObject;
 import com.android.launcher3.util.DaggerSingletonTracker;
 import com.android.launcher3.util.SafeCloseable;
 import com.android.launcher3.util.SettingsCache;
-import com.android.launcher3.util.SettingsCache.OnChangeListener;
 import com.android.launcher3.util.SimpleBroadcastReceiver;
 import com.android.quickstep.dagger.QuickstepBaseAppComponent;
 
@@ -51,20 +53,20 @@ import javax.inject.Inject;
  * Extension of {@link ClockEventDelegate} to support async event registration
  */
 @LauncherAppSingleton
-public class AsyncClockEventDelegate extends ClockEventDelegate
-        implements OnChangeListener, SafeCloseable {
+public class AsyncClockEventDelegate extends ClockEventDelegate implements SafeCloseable {
 
     public static final DaggerSingletonObject<AsyncClockEventDelegate> INSTANCE =
             new DaggerSingletonObject<>(QuickstepBaseAppComponent::getAsyncClockEventDelegate);
 
     private final Context mContext;
     private final SettingsCache mSettingsCache;
-    private final SimpleBroadcastReceiver mReceiver =
-            new SimpleBroadcastReceiver(UI_HELPER_EXECUTOR, this::onClockEventReceived);
+    private final SimpleBroadcastReceiver mReceiver;
 
     private final ArrayMap<BroadcastReceiver, Handler> mTimeEventReceivers = new ArrayMap<>();
     private final List<ContentObserver> mFormatObservers = new ArrayList<>();
     private final Uri mFormatUri = Settings.System.getUriFor(Settings.System.TIME_12_24);
+
+    private @Nullable SafeCloseable mSettingCacheSafeCloseable;
 
     private boolean mFormatRegistered = false;
     private boolean mDestroyed = false;
@@ -76,7 +78,9 @@ public class AsyncClockEventDelegate extends ClockEventDelegate
         super(context);
         mContext = context;
         mSettingsCache = settingsCache;
-        mReceiver.register(mContext, ACTION_TIME_CHANGED, ACTION_TIMEZONE_CHANGED);
+        mReceiver = new SimpleBroadcastReceiver(
+                context, UI_HELPER_EXECUTOR, MAIN_EXECUTOR, this::onClockEventReceived);
+        mReceiver.register(actionsFilter(ACTION_TIME_CHANGED, ACTION_TIMEZONE_CHANGED));
         tracker.addCloseable(this);
     }
 
@@ -101,7 +105,16 @@ public class AsyncClockEventDelegate extends ClockEventDelegate
         }
         synchronized (mFormatObservers) {
             if (!mFormatRegistered && !mDestroyed) {
-                mSettingsCache.register(mFormatUri, this);
+                mSettingCacheSafeCloseable = mSettingsCache.getListenableRef(mFormatUri)
+                        .forEach(MAIN_EXECUTOR, (isEnabled) -> {
+                            if (mDestroyed) {
+                                return null;
+                            }
+                            synchronized (mFormatObservers) {
+                                mFormatObservers.forEach(o -> o.dispatchChange(false, mFormatUri));
+                            }
+                            return null;
+                        });
                 mFormatRegistered = true;
             }
             mFormatObservers.add(observer);
@@ -115,15 +128,6 @@ public class AsyncClockEventDelegate extends ClockEventDelegate
         }
     }
 
-    @Override
-    public void onSettingsChanged(boolean isEnabled) {
-        if (mDestroyed) {
-            return;
-        }
-        synchronized (mFormatObservers) {
-            mFormatObservers.forEach(o -> o.dispatchChange(false, mFormatUri));
-        }
-    }
     @WorkerThread
     private void onClockEventReceived(Intent intent) {
         if (mDestroyed) {
@@ -137,7 +141,10 @@ public class AsyncClockEventDelegate extends ClockEventDelegate
     @Override
     public void close() {
         mDestroyed = true;
-        mSettingsCache.unregister(mFormatUri, this);
-        mReceiver.unregisterReceiverSafely(mContext);
+        if (mSettingCacheSafeCloseable != null) {
+            mSettingCacheSafeCloseable.close();
+            mSettingCacheSafeCloseable = null;
+        }
+        mReceiver.close();
     }
 }

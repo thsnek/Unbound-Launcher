@@ -20,14 +20,13 @@ package com.android.launcher3.statemanager;
 import static com.android.launcher3.LauncherState.FLAG_CLOSE_POPUPS;
 import static com.android.launcher3.statemanager.BaseState.FLAG_NON_INTERACTIVE;
 
-import android.content.Context;
-import android.content.ContextWrapper;
 import android.content.res.Configuration;
 
 import androidx.annotation.CallSuper;
 
 import com.android.launcher3.AbstractFloatingView;
 import com.android.launcher3.views.ActivityContext;
+import com.android.launcher3.views.ScrimView;
 
 import java.util.List;
 
@@ -38,23 +37,6 @@ import java.util.List;
  */
 public interface StatefulContainer<STATE_TYPE extends BaseState<STATE_TYPE>> extends
         ActivityContext {
-
-    /**
-     * Returns an instance of an implementation of StatefulContainer
-     *
-     * @param context will find instance of StatefulContainer from given context.
-     */
-    static <T extends StatefulContainer> T fromContext(Context context) {
-        if (context instanceof StatefulContainer) {
-            return (T) context;
-        } else if (context instanceof ContextWrapper) {
-            return fromContext(((ContextWrapper) context).getBaseContext());
-        } else {
-            throw new IllegalArgumentException("Cannot find StatefulContainer in parent tree");
-        }
-    }
-
-    Context getContext();
 
     /**
      * Creates a factory for atomic state animations
@@ -79,6 +61,14 @@ public interface StatefulContainer<STATE_TYPE extends BaseState<STATE_TYPE>> ext
      * @param state current state of State_Type
      */
     default void onStateSetEnd(STATE_TYPE state) {
+    }
+
+    /**
+     * Called when transition to state is aborted because the state is already set
+     *
+     * @param state current state of State_Type
+     */
+    default void onRepeatStateSetAborted(STATE_TYPE state) {
     }
 
     /**
@@ -107,7 +97,17 @@ public interface StatefulContainer<STATE_TYPE extends BaseState<STATE_TYPE>> ext
      */
     boolean shouldAnimateStateChange();
 
-    default void handleConfigurationChanged(Configuration configuration){
-        //no op
+    /**
+     * Handles configuration change when system calls onConfigurationChanged, or on other
+     * situations that configuration might change.
+     */
+    default void handleConfigurationChanged(Configuration configuration) {
+        // no-op
     }
+
+    /** Returns the {@link ScrimView} to apply blur on.*/
+    ScrimView getScrimView();
+
+    /** Returns the STATE_TYPE that correspond to inside an app. */
+    STATE_TYPE getBackgroundAppState();
 }

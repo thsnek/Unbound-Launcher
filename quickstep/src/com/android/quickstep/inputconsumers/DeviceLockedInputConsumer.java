@@ -37,13 +37,14 @@ import android.graphics.PointF;
 import android.view.MotionEvent;
 import android.view.RemoteAnimationTarget;
 import android.view.VelocityTracker;
+import android.window.TransitionInfo;
 
 import com.android.app.animation.Interpolators;
 import com.android.launcher3.R;
 import com.android.launcher3.anim.AnimatedFloat;
+import com.android.launcher3.display.DisplayController;
 import com.android.launcher3.testing.TestLogging;
 import com.android.launcher3.testing.shared.TestProtocol;
-import com.android.launcher3.util.DisplayController;
 import com.android.quickstep.GestureState;
 import com.android.quickstep.InputConsumer;
 import com.android.quickstep.MultiStateCallback;
@@ -52,7 +53,10 @@ import com.android.quickstep.RecentsAnimationController;
 import com.android.quickstep.RecentsAnimationDeviceState;
 import com.android.quickstep.RecentsAnimationTargets;
 import com.android.quickstep.RemoteAnimationTargets;
+import com.android.quickstep.RotationTouchHelper;
+import com.android.quickstep.SurfaceReleaseCheck;
 import com.android.quickstep.TaskAnimationManager;
+import com.android.quickstep.util.ActiveGestureLog;
 import com.android.quickstep.util.SurfaceTransaction.SurfaceProperties;
 import com.android.quickstep.util.TransformParams;
 import com.android.quickstep.util.TransformParams.BuilderProxy;
@@ -82,7 +86,7 @@ public class DeviceLockedInputConsumer implements InputConsumer,
             getFlagForIndex(1, "STATE_HANDLER_INVALIDATED");
 
     private final Context mContext;
-    private final RecentsAnimationDeviceState mDeviceState;
+    private final  RotationTouchHelper mRotationTouchHelper;
     private final TaskAnimationManager mTaskAnimationManager;
     private final GestureState mGestureState;
     private final float mTouchSlopSquared;
@@ -106,18 +110,22 @@ public class DeviceLockedInputConsumer implements InputConsumer,
 
     private RecentsAnimationController mRecentsAnimationController;
 
-    public DeviceLockedInputConsumer(Context context, RecentsAnimationDeviceState deviceState,
-            TaskAnimationManager taskAnimationManager, GestureState gestureState,
-            InputMonitorCompat inputMonitorCompat) {
+    public DeviceLockedInputConsumer(
+            Context context,
+            RecentsAnimationDeviceState deviceState,
+            TaskAnimationManager taskAnimationManager,
+            GestureState gestureState,
+            InputMonitorCompat inputMonitorCompat,
+            RotationTouchHelper rotationTouchHelper) {
         mContext = context;
-        mDeviceState = deviceState;
         mTaskAnimationManager = taskAnimationManager;
         mGestureState = gestureState;
-        mTouchSlopSquared = mDeviceState.getSquaredTouchSlop();
+        mTouchSlopSquared = deviceState.getSquaredTouchSlop();
         mTransformParams = new TransformParams();
         mInputMonitorCompat = inputMonitorCompat;
         mMaxTranslationY = context.getResources().getDimensionPixelSize(
                 R.dimen.device_locked_y_offset);
+        mRotationTouchHelper = rotationTouchHelper;
 
         // Do not use DeviceProfile as the user data might be locked
         mDisplaySize = DisplayController.INSTANCE.get(context).getInfo().currentSize;
@@ -133,6 +141,11 @@ public class DeviceLockedInputConsumer implements InputConsumer,
     @Override
     public int getType() {
         return TYPE_DEVICE_LOCKED;
+    }
+
+    @Override
+    public int getDisplayId() {
+        return mGestureState.getDisplayId();
     }
 
     @Override
@@ -152,7 +165,7 @@ public class DeviceLockedInputConsumer implements InputConsumer,
                 if (!mThresholdCrossed) {
                     // Cancel interaction in case of multi-touch interaction
                     int ptrIdx = ev.getActionIndex();
-                    if (!mDeviceState.getRotationTouchHelper().isInSwipeUpTouchRegion(ev, ptrIdx)) {
+                    if (!mRotationTouchHelper.isInSwipeUpTouchRegion(ev, ptrIdx)) {
                         int action = ev.getAction();
                         ev.setAction(ACTION_CANCEL);
                         finishTouchTracking(ev);
@@ -211,7 +224,8 @@ public class DeviceLockedInputConsumer implements InputConsumer,
                         // This will come back and cancel the interaction.
                         startHomeIntentSafely(mContext, mGestureState.getHomeIntent(), null, TAG);
                         mHomeLaunched = true;
-                    } else if (mTaskAnimationManager.getCurrentCallbacks() != null) {
+                    }
+                    if (mTaskAnimationManager.getCurrentCallbacks() != null) {
                         if (mRecentsAnimationController != null) {
                             finishRecentsAnimationForShell(dismissTask);
                         } else {
@@ -248,7 +262,7 @@ public class DeviceLockedInputConsumer implements InputConsumer,
 
     @Override
     public void onRecentsAnimationStart(RecentsAnimationController controller,
-            RecentsAnimationTargets targets) {
+            RecentsAnimationTargets targets, TransitionInfo transitionInfo) {
         mRecentsAnimationController = controller;
         mTransformParams.setTargetSet(targets);
         applyTransform();
@@ -267,7 +281,10 @@ public class DeviceLockedInputConsumer implements InputConsumer,
 
     private void finishRecentsAnimationForShell(boolean dismissTask) {
         mCancelWhenRecentsStart = false;
-        mTaskAnimationManager.finishRunningRecentsAnimation(dismissTask /* toHome */);
+        mTaskAnimationManager.finishRunningRecentsAnimation(
+                /* toHome= */ dismissTask,
+                /* reason= */ new ActiveGestureLog.CompoundString(
+                        "DeviceLockedInputConsumer.finishRecentsAnimationForShell"));
         if (dismissTask) {
             mHomeLaunched = true;
         }
@@ -276,7 +293,11 @@ public class DeviceLockedInputConsumer implements InputConsumer,
     private void endRemoteAnimation() {
         if (!mHomeLaunched && mRecentsAnimationController != null) {
             mRecentsAnimationController.finishController(
-                    false /* toRecents */, null /* callback */, false /* sendUserLeaveHint */);
+                    /* toHome= */ false,
+                    /* callback= */ null,
+                    /* sendUserLeaveHint= */ false,
+                    /* reason= */ new ActiveGestureLog.CompoundString(
+                            "DeviceLockedInputConsumer.endRemoteAnimation"));
         }
     }
 
@@ -304,8 +325,7 @@ public class DeviceLockedInputConsumer implements InputConsumer,
         return !mThresholdCrossed;
     }
 
-    private static final class DeviceLockedReleaseCheck extends
-            RemoteAnimationTargets.ReleaseCheck {
+    private static final class DeviceLockedReleaseCheck extends SurfaceReleaseCheck {
 
         private DeviceLockedReleaseCheck(Animator animator) {
             setCanRelease(true);

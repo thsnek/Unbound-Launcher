@@ -1,6 +1,14 @@
 package com.android.systemui.plugins;
 
-public interface PluginListener<T> {
-    void onPluginConnected(T plugin, android.content.Context context);
-    void onPluginDisconnected(T plugin);
+import android.content.Context;
+
+public interface PluginListener<T extends Plugin> {
+    default void onPluginConnected(T plugin, Context context) {}
+    default void onPluginDisconnected(T plugin) {}
+    default void onPluginLoaded(T plugin, Context pluginContext, PluginLifecycleManager<T> manager) {
+        onPluginConnected(plugin, pluginContext);
+    }
+    default void onPluginUnloaded(T plugin, PluginLifecycleManager<T> manager) {
+        onPluginDisconnected(plugin);
+    }
 }

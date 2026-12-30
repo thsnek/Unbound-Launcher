@@ -20,7 +20,7 @@ import static com.android.launcher3.lineage.trust.db.TrustComponent.Kind.PROTECT
 
 import android.app.ActionBar;
 import android.app.Activity;
-import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.view.Menu;
@@ -130,7 +130,7 @@ public class TrustAppsActivity extends Activity implements
 
     @Override
     public void onUpdated(boolean result) {
-        LauncherAppState.INSTANCE.executeIfCreated(app -> app.getModel().forceReload());
+        LauncherAppState.INSTANCE.get(this).getModel().reloadIfActive("TrustApps");
     }
 
     @Override
@@ -145,20 +145,6 @@ public class TrustAppsActivity extends Activity implements
         mAdapter.update(result);
     }
 
-    private void setupEdgeToEdge() {
-        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content),
-                (v, windowInsets) -> {
-                    Insets insets = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
-                    // Apply the insets paddings to the view.
-                    v.setPadding(insets.left, insets.top, insets.right, insets.bottom);
-
-                    // Return CONSUMED if you don't want the window insets to keep being
-                    // passed down to descendant views.
-                    return WindowInsetsCompat.CONSUMED;
-                });
-    }
-
     private void showOnBoarding(boolean forceShow) {
         SharedPreferences preferenceManager = LauncherPrefs.getPrefs(this);
         if (!forceShow && preferenceManager.getBoolean(KEY_TRUST_ONBOARDING, false)) {
@@ -169,7 +155,7 @@ public class TrustAppsActivity extends Activity implements
                 .putBoolean(KEY_TRUST_ONBOARDING, true)
                 .apply();
 
-        new MaterialAlertDialogBuilder(this)
+        new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
                 .setView(R.layout.dialog_trust_welcome)
                 .setPositiveButton(android.R.string.ok, null)
                 .show();

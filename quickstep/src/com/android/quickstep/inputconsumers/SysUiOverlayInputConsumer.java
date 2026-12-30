@@ -24,6 +24,7 @@ import android.view.MotionEvent;
 
 import com.android.launcher3.testing.TestLogging;
 import com.android.launcher3.testing.shared.TestProtocol;
+import com.android.launcher3.util.Executors;
 import com.android.quickstep.InputConsumer;
 import com.android.quickstep.RecentsAnimationDeviceState;
 import com.android.quickstep.util.TriggerSwipeUpTouchTracker;
@@ -47,11 +48,15 @@ public class SysUiOverlayInputConsumer implements InputConsumer,
     private final InputMonitorCompat mInputMonitor;
     private final TriggerSwipeUpTouchTracker mTriggerSwipeUpTracker;
 
+    private final int mDisplayId;
+
     public SysUiOverlayInputConsumer(
             Context context,
+            int displayId,
             RecentsAnimationDeviceState deviceState,
             InputMonitorCompat inputMonitor) {
         mContext = context;
+        mDisplayId = displayId;
         mInputMonitor = inputMonitor;
         mTriggerSwipeUpTracker = new TriggerSwipeUpTouchTracker(context, true,
                 deviceState.getNavBarPosition(), this);
@@ -60,6 +65,11 @@ public class SysUiOverlayInputConsumer implements InputConsumer,
     @Override
     public int getType() {
         return TYPE_SYSUI_OVERLAY;
+    }
+
+    @Override
+    public int getDisplayId() {
+        return mDisplayId;
     }
 
     @Override
@@ -83,10 +93,12 @@ public class SysUiOverlayInputConsumer implements InputConsumer,
     @Override
     public void onSwipeUp(boolean wasFling, PointF finalVelocity) {
         // Close system dialogs when a swipe up is detected.
-        try {
-            ActivityManager.getService().closeSystemDialogs(SYSTEM_DIALOG_REASON_GESTURE_NAV);
-        } catch (RemoteException e) {
-            Log.e(TAG, "Exception calling closeSystemDialogs " + e.getMessage());
-        }
+        Executors.UI_HELPER_EXECUTOR.execute(() -> {
+            try {
+                ActivityManager.getService().closeSystemDialogs(SYSTEM_DIALOG_REASON_GESTURE_NAV);
+            } catch (RemoteException e) {
+                Log.e(TAG, "Exception calling closeSystemDialogs " + e.getMessage());
+            }
+        });
     }
 }

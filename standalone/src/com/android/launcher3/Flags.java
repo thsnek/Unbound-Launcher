@@ -3,90 +3,173 @@ package com.android.launcher3;
 public final class Flags {
     public static boolean accessibilityScrollOnAllapps() { return true; }
     public static boolean allAppsSheetForHandheld() { return false; }
+    public static boolean allAppsSurface() { return false; }
+    public static boolean appLaunchBlur() { return false; }
+    public static boolean avoidDisplayCutoutBubbleBar() { return false; }
+    public static boolean bindModelUsingRepository() { return false; }
+    public static boolean blurOnMoreSurfaces() { return false; }
+    public static boolean blurredHomeAnimation() { return false; }
+    public static boolean centerSpringLoadedStateVertically() { return false; }
+    public static boolean condoPlanner() { return false; }
     public static boolean coordinateWorkspaceScale() { return true; }
-    public static boolean enableActiveGestureProtoLog() { return true; }
+    public static boolean disableAppAutomationBlur() { return false; }
+    public static boolean doubleTapToSleep() { return false; }
+    public static boolean enableActiveGestureProtoLog() { return false; }
     public static boolean enableAddAppWidgetViaConfigActivityV2() { return true; }
     public static boolean enableAdditionalHomeAnimations() { return true; }
     public static boolean enableAllAppsButtonInHotseat() { return false; }
+    public static boolean enableAllAppsEduForOverswipe() { return false; }
+    public static boolean enableAltTabKqsFlatenning() { return false; }
+    public static boolean enableAppAutomationIndicator() { return false; }
+    public static boolean enableAppLockShortcut() { return false; }
     public static boolean enableCategorizedWidgetSuggestions() { return true; }
+    public static boolean enableCollapseSysuiPanelsOnTaskbarClick() { return false; }
+    public static boolean enableComposeForOptionsPopupMenuDialog() { return false; }
     public static boolean enableContainerReturnAnimations() { return false; }
     public static boolean enableContrastTiles() { return false; }
+    public static boolean enableCueBarDesktopFormFactor() { return false; }
+    public static boolean enableCursorDrivenWorkflows() { return false; }
     public static boolean enableCursorHoverStates() { return true; }
+    public static boolean enableCustomHeightForAllAppsOnCd() { return false; }
     public static boolean enableDesktopExplodedView() { return false; }
-    public static boolean enableDesktopTaskAlphaAnimation() { return true; }
+    public static boolean enableDesktopTaskAlphaAnimation() { return false; }
     public static boolean enableDesktopWindowingCarouselDetach() { return false; }
     public static boolean enableDismissPredictionUndo() { return false; }
+    public static boolean enableDragStartEndMultiDispatch() { return false; }
     public static boolean enableExpandingPauseWorkButton() { return true; }
+    public static boolean enableExpressiveFolderExpansion() { return false; }
     public static boolean enableFallbackOverviewInWindow() { return false; }
+    public static boolean enableFileSystemFoldersAsDropTargets() { return false; }
     public static boolean enableFirstScreenBroadcastArchivingExtras() { return false; }
+    public static boolean enableFixedQsbAtBottom() { return false; }
     public static boolean enableFocusOutline() { return true; }
+    public static boolean enableFolderRefactor() { return false; }
     public static boolean enableGeneratedPreviews() { return android.os.Build.VERSION.SDK_INT >= 35; }
     public static boolean enableGridMigrationFix() { return true; }
     public static boolean enableGridOnlyOverview() { return false; }
+    public static boolean enableGrowthNudge() { return false; }
     public static boolean enableHandleDelayedGestureCallbacks() { return true; }
+    public static boolean enableHomeScreenFilesCopyPaste() { return false; }
+    public static boolean enableHomeScreenFilesRenaming() { return false; }
+    public static boolean enableHomeScreenFilesTrashing() { return false; }
     public static boolean enableHomeTransitionListener() { return false; }
     public static boolean enableHoverOfChildElementsInTaskview() { return true; }
+    public static boolean enableKqsForceTakeRunningTaskThumbnail() { return false; }
     public static boolean enableLargeDesktopWindowingTile() { return false; }
+    public static boolean enableLaterIsLockedCheck() { return false; }
     public static boolean enableLauncherBrMetricsFixed() { return true; }
     public static boolean enableLauncherIconShapes() { return false; }
     public static boolean enableLauncherOverviewInWindow() { return false; }
+    public static boolean enableLowResThumbnailPreloading() { return false; }
+    public static boolean enableMouseInteractionChanges() { return false; }
     public static boolean enableMultiInstanceMenuTaskbar() { return false; }
     public static boolean enableNarrowGridRestore() { return true; }
+    public static boolean enableNewTouchpadGestures() { return false; }
     public static boolean enableOverviewCommandHelperTimeout() { return true; }
+    public static boolean enableOverviewDesktopTileWallpaperBackground() { return false; }
     public static boolean enableOverviewIconMenu() { return false; }
+    public static boolean enableOverviewPagination() { return false; }
+    public static boolean enableOverviewSelectTextView() { return false; }
     public static boolean enablePinningAppWithContextMenu() { return false; }
     public static boolean enablePredictiveBackGesture() { return true; }
+    public static boolean enablePredictiveBackInOverview() { return false; }
     public static boolean enablePrivateSpace() { return false; }
     public static boolean enablePrivateSpaceInstallShortcut() { return false; }
+    public static boolean enableQsbOnHotseat() { return false; }
     public static boolean enableRebootUnlockAnimation() { return false; }
     public static boolean enableRecentsInTaskbar() { return false; }
+    public static boolean enableRecentsWindowBlur() { return false; }
     public static boolean enableRecentsWindowProtoLog() { return false; }
+    public static boolean enableRefactorDigitalWellbeingToast() { return false; }
     public static boolean enableRefactorTaskThumbnail() { return false; }
     public static boolean enableResponsiveWorkspace() { return true; }
+    public static boolean enableRestoredbtaskModelwriterRefactor() { return false; }
+    public static boolean enableReversibleHomeActionCorner() { return false; }
+    public static boolean enableSaveActionInOverviewShare() { return false; }
+    public static boolean enableScalabilityForDesktopExperience() { return false; }
     public static boolean enableScalingRevealHomeAnimation() { return true; }
     public static boolean enableShortcutDontSuggestApp() { return true; }
+    public static boolean enableSimultaneousOverviewTriggerOnExtendedDesktop() { return false; }
     public static boolean enableSmartspaceAsAWidget() { return false; }
     public static boolean enableSmartspaceRemovalToggle() { return false; }
     public static boolean enableStateManagerProtoLog() { return false; }
+    public static boolean enableStrictMode() { return false; }
     public static boolean enableSupportForArchiving() { return android.os.Build.VERSION.SDK_INT >= 35; }
+    public static boolean enableSwipeUpMagneticDetach() { return false; }
+    public static boolean enableSystemDrag() { return false; }
+    public static boolean enableSystemDragToOtherApps() { return false; }
     public static boolean enableTabletTwoPanePickerV2() { return false; }
+    public static boolean enableTaskbarA11yMoreOptionsButton() { return false; }
+    public static boolean enableTaskbarBehindShade() { return false; }
     public static boolean enableTaskbarConnectedDisplays() { return false; }
     public static boolean enableTaskbarCustomization() { return false; }
+    public static boolean enableTaskbarDragAndDrop() { return false; }
+    public static boolean enableTaskbarDragToRemove() { return false; }
+    public static boolean enableTaskbarIconContainer() { return false; }
+    public static boolean enableTaskbarIconDesktopClicks() { return false; }
     public static boolean enableTaskbarNoRecreate() { return false; }
     public static boolean enableTaskbarPinning() { return true; }
+    public static boolean enableTaskbarUiThread() { return false; }
+    public static boolean enableTasksDragAndDropInOverview() { return false; }
     public static boolean enableTieredWidgetsByDefaultInPicker() { return false; }
+    public static boolean enableTransactionalModelWriter() { return false; }
     public static boolean enableTwoPaneLauncherSettings() { return false; }
     public static boolean enableTwolineAllapps() { return false; }
     public static boolean enableTwolineToggle() { return true; }
     public static boolean enableUnfoldStateAnimation() { return false; }
     public static boolean enableUnfoldedTwoPanePicker() { return true; }
     public static boolean enableUseTopVisibleActivityForExcludeFromRecentTask() { return true; }
+    public static boolean enableWidgetPickerBlur() { return false; }
     public static boolean enableWidgetTapToAdd() { return true; }
+    public static boolean enableWidgetsSectionInOptionsMenu() { return false; }
     public static boolean enableWorkspaceInflation() { return false; }
+    public static boolean enableWorkspacePageAnimation() { return false; }
+    public static boolean enableWorkspaceSelection() { return false; }
     public static boolean enabledFoldersInAllApps() { return false; }
+    public static boolean expandableLongPressMenu() { return false; }
+    public static boolean fallbackRevealAnimation() { return false; }
+    public static boolean fixWidgetSinglePtrResize() { return false; }
     public static boolean floatingSearchBar() { return false; }
     public static boolean forceMonochromeAppIcons() { return false; }
+    public static boolean forceMonochromeAppIconsAdaptColors() { return false; }
+    public static boolean gestureNavTouchInputOptimizations() { return false; }
     public static boolean gridMigrationRefactor() { return false; }
+    public static boolean hideAutomatedTasksInOverview() { return false; }
+    public static boolean homeScreenEditImprovements() { return false; }
     public static boolean ignoreThreeFingerTrackpadForNavHandleLongPress() { return true; }
     public static boolean letterFastScroller() { return false; }
+    public static boolean modelRepository() { return false; }
+    public static boolean moveToRestStateForBackgroundApp() { return false; }
     public static boolean msdlFeedback() { return false; }
     public static boolean multilineSearchBar() { return true; }
     public static boolean navigateToChildPreference() { return true; }
+    public static boolean nudgePill() { return false; }
     public static boolean oneGridMountedMode() { return false; }
     public static boolean oneGridRotationHandling() { return false; }
     public static boolean oneGridSpecs() { return false; }
+    public static boolean orientationFriendlyDesktopGridSpec() { return false; }
     public static boolean privateSpaceAddFloatingMaskView() { return false; }
     public static boolean privateSpaceAnimation() { return false; }
     public static boolean privateSpaceAppInstallerButton() { return false; }
     public static boolean privateSpaceRestrictAccessibilityDrag() { return false; }
     public static boolean privateSpaceRestrictItemDrag() { return false; }
     public static boolean privateSpaceSysAppsSeparation() { return false; }
+    public static boolean qsbAnimationMinorFixes() { return false; }
+    public static boolean reduceWorkspaceBlurUsage() { return false; }
+    public static boolean restoreArchivedAppIconsFromDb() { return android.os.Build.VERSION.SDK_INT >= 35; }
+    public static boolean showCreateWidgetBtnInPicker() { return false; }
+    public static boolean showFilesOnHomeScreen() { return false; }
     public static boolean showTaskbarPinningPopupFromAnywhere() { return false; }
+    public static boolean simplifiedLauncherModelBinding() { return false; }
     public static boolean taskbarOverflow() { return false; }
     public static boolean taskbarQuietModeChangeSupport() { return false; }
     public static boolean taskbarRecentsLayoutTransition() { return false; }
+    public static boolean tooltipEduCombinator() { return false; }
+    public static boolean translateImeswitcher3buttonsWithBubble() { return false; }
+    public static boolean updateRecentsWmWwmConfiguration() { return false; }
     public static boolean useActivityOverlay() { return false; }
     public static boolean useNewIconForArchivedApps() { return android.os.Build.VERSION.SDK_INT >= 35; }
     public static boolean useSystemRadiusForAppWidgets() { return false; }
+    public static boolean widgetReturnAnimationMinorFixes() { return false; }
     public static boolean workSchedulerInWorkProfile() { return false; }
 }

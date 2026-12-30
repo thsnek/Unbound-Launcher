@@ -17,13 +17,16 @@
 package com.android.launcher3.folder;
 
 import static com.android.launcher3.BubbleTextView.DISPLAY_FOLDER;
+import static com.android.launcher3.LauncherSettings.Favorites.DESKTOP_ICON_FLAG;
+import static com.android.launcher3.Utilities.dpToPx;
 import static com.android.launcher3.folder.ClippedFolderIconLayoutRule.ENTER_INDEX;
 import static com.android.launcher3.folder.ClippedFolderIconLayoutRule.EXIT_INDEX;
 import static com.android.launcher3.folder.ClippedFolderIconLayoutRule.MAX_NUM_ITEMS_IN_PREVIEW;
 import static com.android.launcher3.folder.FolderIcon.DROP_IN_ANIMATION_DURATION;
-import static com.android.launcher3.graphics.PreloadIconDrawable.newPendingIcon;
+import static com.android.launcher3.graphics.AutomatedIconDelegate.newAutomatedIcon;
+import static com.android.launcher3.graphics.PreloadIconDelegate.newPendingIcon;
 import static com.android.launcher3.icons.BitmapInfo.FLAG_THEMED;
-import static com.android.launcher3.model.data.ItemInfoWithIcon.FLAG_SHOW_DOWNLOAD_PROGRESS_MASK;
+import static com.android.launcher3.model.data.ItemInfoWithIcon.FLAG_AUTOMATED;
 
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
@@ -36,6 +39,7 @@ import android.graphics.PointF;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.util.FloatProperty;
+import android.util.Log;
 import android.view.View;
 
 import androidx.annotation.NonNull;
@@ -43,14 +47,17 @@ import androidx.annotation.VisibleForTesting;
 
 import com.android.launcher3.BubbleTextView;
 import com.android.launcher3.Flags;
+import com.android.launcher3.LauncherAppState;
 import com.android.launcher3.Utilities;
 import com.android.launcher3.apppairs.AppPairIcon;
 import com.android.launcher3.apppairs.AppPairIconDrawingParams;
 import com.android.launcher3.apppairs.AppPairIconGraphic;
+import com.android.launcher3.graphics.AutomatedIconDelegate;
+import com.android.launcher3.icons.FastBitmapDrawable;
 import com.android.launcher3.model.data.AppPairInfo;
 import com.android.launcher3.model.data.ItemInfo;
+import com.android.launcher3.model.data.ItemInfoWithIcon;
 import com.android.launcher3.model.data.WorkspaceItemInfo;
-import com.android.launcher3.util.Themes;
 import com.android.launcher3.views.ActivityContext;
 
 import java.util.ArrayList;
@@ -61,6 +68,8 @@ import java.util.function.Predicate;
  * Manages the drawing and animations of {@link PreviewItemDrawingParams} for a {@link FolderIcon}.
  */
 public class PreviewItemManager {
+
+    private static final String TAG = "PreviewItemManager";
 
     private static final FloatProperty<PreviewItemManager> CURRENT_PAGE_ITEMS_TRANS_X =
             new FloatProperty<PreviewItemManager>("currentPageItemsTransX") {
@@ -113,8 +122,8 @@ public class PreviewItemManager {
         mContext = icon.getContext();
         mIcon = icon;
         mIconSize = ActivityContext.lookupContext(
-                mContext).getDeviceProfile().folderChildIconSizePx;
-        mClipThreshold = Utilities.dpToPx(1f);
+                mContext).getDeviceProfile().getFolderProfile().getChildIconSizePx();
+        mClipThreshold = dpToPx(1f);
     }
 
     /**
@@ -156,9 +165,11 @@ public class PreviewItemManager {
 
             mIcon.mBackground.setup(mIcon.getContext(), mIcon.mActivity, mIcon, mTotalWidth,
                     mIcon.getPaddingTop());
-            mIcon.mPreviewLayoutRule.init(mIcon.mBackground.previewSize, mIntrinsicIconSize,
-                    Utilities.isRtl(mIcon.getResources()));
-
+            mIcon.mPreviewLayoutRule.init(
+                    mIcon.mBackground.previewSize, mIntrinsicIconSize,
+                    Utilities.isRtl(mIcon.getResources()),
+                    mIcon.mActivity.getDeviceProfile().getFolderProfile().getNumColumns()
+            );
             updatePreviewItems(false);
         }
     }
@@ -174,7 +185,7 @@ public class PreviewItemManager {
     }
 
     private PreviewItemDrawingParams getFinalIconParams(PreviewItemDrawingParams params) {
-        float iconSize = mIcon.mActivity.getDeviceProfile().iconSizePx;
+        float iconSize = mIcon.mActivity.getDeviceProfile().getWorkspaceProfile().getIconSizePx();
 
         final float scale = iconSize / mReferenceDrawable.getIntrinsicWidth();
         final float trans = (mIcon.mBackground.previewSize - iconSize) / 2;
@@ -203,7 +214,7 @@ public class PreviewItemManager {
         int saveCount = canvas.getSaveCount();
         // The items are drawn in coordinates relative to the preview offset
         PreviewBackground bg = mIcon.getFolderBackground();
-        Path clipPath = bg.getClipPath();
+        Path clipPath = bg.getClipPath().getPath();
         float firstPageItemsTransX = 0;
         if (mShouldSlideInFirstPage) {
             PointF firstPageOffset = new PointF(bg.basePreviewOffsetX + mCurrentPageItemsTransX,
@@ -441,12 +452,19 @@ public class PreviewItemManager {
 
     @VisibleForTesting
     public void setDrawable(PreviewItemDrawingParams p, ItemInfo item) {
+        setDrawableInternal(p, item, true /* loadHighResIcon */);
+    }
+
+    private void setDrawableInternal(
+            PreviewItemDrawingParams p, ItemInfo item, boolean loadHighResIcon) {
         if (item instanceof WorkspaceItemInfo wii) {
-            if (isActivePendingIcon(wii)) {
-                p.drawable = newPendingIcon(mContext, wii);
-            } else {
-                p.drawable = wii.newIcon(mContext,
-                        Themes.isThemedIconEnabled(mContext) ? FLAG_THEMED : 0);
+            if (wii.shouldShowPendingIcon()) {
+                p.drawable = newPendingIcon(wii, mContext, FLAG_THEMED);
+            } else if (Flags.enableAppAutomationIndicator()
+                    && (wii.runtimeStatusFlags & FLAG_AUTOMATED) != 0) {
+                p.drawable = newAutomatedIcon(mContext, wii, FLAG_THEMED);
+            } else if (!maybeHandleAutomationExit(wii, p)) {
+                p.drawable = wii.newIcon(mContext, FLAG_THEMED);
             }
             p.drawable.setBounds(0, 0, mIconSize, mIconSize);
         } else if (item instanceof AppPairInfo api) {
@@ -460,15 +478,40 @@ public class PreviewItemManager {
         // Set the callback to FolderIcon as it is responsible to drawing the icon. The
         // callback will be released when the folder is opened.
         p.drawable.setCallback(mIcon);
+
+        // Verify high res
+        if (item instanceof ItemInfoWithIcon info
+                && info.getMatchingLookupFlag().isVisuallyLessThan(DESKTOP_ICON_FLAG)) {
+            if (loadHighResIcon) {
+                LauncherAppState.getInstance(mContext).getIconCache().updateIconInBackground(
+                        mContext.getMainExecutor(),
+                        newInfo -> {
+                            if (p.item == newInfo) {
+                                setDrawableInternal(p, newInfo, false /* loadHighResIcon */);
+                                mIcon.invalidate();
+                            }
+                        }, info, DESKTOP_ICON_FLAG);
+            } else {
+                Log.d(TAG, "Skipping high res icon load with flags: " + info.getMatchingLookupFlag()
+                        + " for " + info);
+            }
+        }
     }
 
-    /**
-     * Returns true if item is a Promise Icon or actively downloading, and the item is not an
-     * inactive archived app.
-     */
-    private boolean isActivePendingIcon(WorkspaceItemInfo item) {
-        return (item.hasPromiseIconUi()
-                || (item.runtimeStatusFlags & FLAG_SHOW_DOWNLOAD_PROGRESS_MASK) != 0)
-                && !(Flags.useNewIconForArchivedApps() && item.isInactiveArchive());
+    private boolean maybeHandleAutomationExit(WorkspaceItemInfo wii, PreviewItemDrawingParams p) {
+        if ((wii.runtimeStatusFlags & FLAG_AUTOMATED) == 0
+                && p.drawable instanceof FastBitmapDrawable fbd
+                && fbd.getDelegate() instanceof AutomatedIconDelegate aid) {
+            aid.startExitAnimation(() -> {
+                p.drawable = wii.newIcon(mContext, FLAG_THEMED);
+                if (p.drawable != null) {
+                    p.drawable.setBounds(0, 0, mIconSize, mIconSize);
+                    p.drawable.setCallback(mIcon);
+                }
+                mIcon.invalidate();
+            });
+            return true;
+        }
+        return false;
     }
 }

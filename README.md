@@ -1,6 +1,6 @@
 <p><img src="assets/readme-header.svg" width="100%" alt="Unbound · Android 12+ · Beta" /></p>
 
-**Unbound** is an open-source Android launcher based on Trebuchet, the default launcher in LineageOS 22.2. It runs on Android 12 and newer without root or a custom ROM.
+**Unbound** is an open-source Android launcher based on Trebuchet, the default launcher in LineageOS 24.0. It runs on Android 12 and newer without root or a custom ROM.
 
 Unbound keeps Trebuchet’s familiar layout and gives you finer control over it. The home screen and app drawer can use different grids, and you can override individual icons and labels even when an icon pack is active.
 
@@ -40,7 +40,7 @@ For updates, go to **Home settings → About → Check for updates**. Each editi
 <details>
 <summary>Package names and release tags</summary>
 
-- **Unbound** uses `app.unbound.launcher` on the `lineage-22.2` branch. Release tags start with `v`, as in `v0.1.1-build6`.
+- **Unbound** uses `app.unbound.launcher` on the `lineage-22.2` branch. Release tags start with `v`, as in `v0.2.0`.
 - **Unbound Core** uses `app.unbound.core` on the `core` branch. Release tags start with `core-v`, as in `core-v0.1.1`.
 
 </details>
@@ -48,5 +48,5 @@ For updates, go to **Home settings → About → Check for updates**. Each editi
 ## License and credits
 
 - Licensed under the [Apache License 2.0](LICENSE).
-- Based on Trebuchet from [LineageOS 22.2](https://lineageos.org/) and Launcher3 / SystemUI from the [Android Open Source Project](https://source.android.com/).
+- Based on Trebuchet from [LineageOS 24.0](https://lineageos.org/) and Launcher3 / SystemUI from the [Android Open Source Project](https://source.android.com/).
 - Brand icons are from [Simple Icons v13](https://github.com/simple-icons/simple-icons/tree/13.0.0) (CC0). All trademarks belong to their respective owners.

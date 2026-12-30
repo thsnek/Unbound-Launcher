@@ -50,8 +50,8 @@ object Backup {
                     Custom.changed(c)
                     Custom.grid(c,profile)
                     DeviceGridState(profile).writeToPrefs(c)
-                    profile.onConfigChanged(c)
-                    app.model.forceReload()
+                    profile.onConfigChanged()
+                    app.model.forceReload("Backup")
                     fragment.activity?.recreate()
                 }
                 Toast.makeText(c,result.getOrElse { "Backup failed. Check the file and available storage." },Toast.LENGTH_LONG).show()
@@ -75,7 +75,7 @@ object Backup {
         settings.put("ub_cols",profile.numColumns).put("ub_rows",profile.numRows)
             .put("ub_count",profile.numDatabaseHotseatIcons)
         val records = JSONArray()
-        db.query("favorites",columns,null,null,null).use { cursor ->
+        db.query(columns,null,null,null).use { cursor ->
             while (cursor.moveToNext()) {
                 val row = JSONObject()
                 columns.forEachIndexed { i,k -> if (!cursor.isNull(i)) row.put(k,cursor.getString(i)) }
@@ -172,7 +172,7 @@ object Backup {
         require(valid.isNotEmpty() || records.length() == 0)
         db.newTransaction().use { tx ->
             tx.db.delete("favorites",null,null)
-            for (values in valid) check(db.insert("favorites",values) >= 0)
+            for (values in valid) check(db.insert(values) >= 0)
             check(edit.commit())
             tx.commit()
         }

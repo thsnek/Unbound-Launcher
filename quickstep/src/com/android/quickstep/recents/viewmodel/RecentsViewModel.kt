@@ -16,48 +16,57 @@
 
 package com.android.quickstep.recents.viewmodel
 
+import com.android.launcher3.Flags.enableLowResThumbnailPreloading
+import com.android.launcher3.dagger.DisplayId
+import com.android.quickstep.recents.data.AppTimersRepository
 import com.android.quickstep.recents.data.RecentTasksRepository
 import com.android.systemui.shared.recents.model.ThumbnailData
+import javax.inject.Inject
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 
-class RecentsViewModel(
+class RecentsViewModel
+@Inject
+constructor(
     private val recentsTasksRepository: RecentTasksRepository,
     private val recentsViewData: RecentsViewData,
+    private val appTimersRepository: AppTimersRepository,
+    @DisplayId private val displayId: Int,
 ) {
+    var visibleTaskIds = emptySet<Int>()
+        private set
+
     fun refreshAllTaskData() {
-        recentsTasksRepository.getAllTaskData(true)
+        recentsTasksRepository.getAllTaskData(displayId, true)
     }
 
     fun updateVisibleTasks(visibleTaskIdList: List<Int>) {
-        recentsTasksRepository.setVisibleTasks(visibleTaskIdList.toSet())
-    }
-
-    fun updateFullscreenProgress(fullscreenProgress: Float) {
-        recentsViewData.fullscreenProgress.value = fullscreenProgress
+        visibleTaskIds = visibleTaskIdList.toSet()
+        recentsTasksRepository.setVisibleTasks(displayId, visibleTaskIds)
     }
 
     fun updateTasksFullyVisible(taskIds: Set<Int>) {
         recentsViewData.settledFullyVisibleTaskIds.value = taskIds
     }
 
+    fun updateCentralTaskIds(taskIds: Set<Int>) {
+        recentsViewData.centralTaskIds.value = taskIds
+    }
+
     fun setOverlayEnabled(isOverlayEnabled: Boolean) {
         recentsViewData.overlayEnabled.value = isOverlayEnabled
     }
 
-    fun setTintAmount(tintAmount: Float) {
-        recentsViewData.tintAmount.value = tintAmount
-    }
-
-    fun updateThumbnailSplashProgress(taskThumbnailSplashAlpha: Float) {
-        recentsViewData.thumbnailSplashProgress.value = taskThumbnailSplashAlpha
+    fun setHighResThumbnailsRequired(highResThumbnailsRequired: Boolean) {
+        recentsTasksRepository.setHighResThumbnailsRequired(highResThumbnailsRequired)
     }
 
     suspend fun waitForThumbnailsToUpdate(updatedThumbnails: Map<Int, ThumbnailData>?) {
-        if (updatedThumbnails.isNullOrEmpty()) return
+        val visibleThumbnails = updatedThumbnails?.filterKeys { it in visibleTaskIds }
+        if (visibleThumbnails.isNullOrEmpty()) return
         combine(
-                updatedThumbnails.map {
+                visibleThumbnails.map {
                     recentsTasksRepository.getThumbnailById(it.key).filter { thumbnailData ->
                         thumbnailData?.snapshotId == it.value.snapshotId
                     }
@@ -72,6 +81,9 @@ class RecentsViewModel(
 
     fun onReset() {
         updateVisibleTasks(emptyList())
+        if (enableLowResThumbnailPreloading()) {
+            appTimersRepository.invalidateCache()
+        }
     }
 
     fun updateRunningTask(taskIds: Set<Int>) {

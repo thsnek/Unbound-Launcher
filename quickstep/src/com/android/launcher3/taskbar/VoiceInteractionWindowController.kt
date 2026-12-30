@@ -22,7 +22,6 @@ import android.view.ViewTreeObserver
 import android.view.ViewTreeObserver.InternalInsetsInfo.TOUCHABLE_INSETS_REGION
 import android.view.WindowManager
 import android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-import com.android.launcher3.util.DisplayController
 import com.android.launcher3.views.BaseDragLayer
 import com.android.systemui.animation.ViewRootSync
 import java.io.PrintWriter
@@ -41,8 +40,7 @@ private const val TEMP_BACKGROUND_WINDOW_TITLE = "VoiceInteractionTaskbarBackgro
 class VoiceInteractionWindowController(val context: TaskbarActivityContext) :
     TaskbarControllers.LoggableTaskbarController, TaskbarControllers.BackgroundRendererController {
 
-    private val isSeparateBackgroundEnabled =
-        !DisplayController.isTransientTaskbar(context) && !context.isPhoneMode
+    private val isSeparateBackgroundEnabled = !context.isTransientTaskbar && !context.isPhoneMode
     private val taskbarBackgroundRenderer = TaskbarBackgroundRenderer(context)
     private val nonTouchableInsetsComputer =
         ViewTreeObserver.OnComputeInternalInsetsListener {
@@ -55,6 +53,8 @@ class VoiceInteractionWindowController(val context: TaskbarActivityContext) :
     // Only initialized if isSeparateBackgroundEnabled
     private var separateWindowForTaskbarBackground: BaseDragLayer<TaskbarActivityContext>? = null
     private var separateWindowLayoutParams: WindowManager.LayoutParams? = null
+    private var overlayContext: android.content.Context? = null
+    private var overlayWindowManager: WindowManager? = null
 
     private var isVoiceInteractionWindowVisible: Boolean = false
     private var pendingAttachedToWindowListener: View.OnAttachStateChangeListener? = null
@@ -66,9 +66,14 @@ class VoiceInteractionWindowController(val context: TaskbarActivityContext) :
             return
         }
 
+        overlayContext =
+            context.createWindowContext(context.display, TYPE_APPLICATION_OVERLAY, null)
+        overlayWindowManager = overlayContext?.getSystemService(WindowManager::class.java)
+
         separateWindowForTaskbarBackground =
             object : BaseDragLayer<TaskbarActivityContext>(context, null, 0) {
                 override fun recreateControllers() {
+                    super.recreateControllers()
                     mControllers = emptyArray()
                 }
 
@@ -97,7 +102,7 @@ class VoiceInteractionWindowController(val context: TaskbarActivityContext) :
         separateWindowLayoutParams =
             context.createDefaultWindowLayoutParams(
                 TYPE_APPLICATION_OVERLAY,
-                TEMP_BACKGROUND_WINDOW_TITLE
+                TEMP_BACKGROUND_WINDOW_TITLE,
             )
         separateWindowLayoutParams?.isSystemApplicationOverlay = true
     }
@@ -158,18 +163,30 @@ class VoiceInteractionWindowController(val context: TaskbarActivityContext) :
      */
     private fun moveTaskbarBackgroundToAppropriateLayer(skipAnim: Boolean) {
         val moveToLowerLayer = isVoiceInteractionWindowVisible
-        val onWindowsSynchronized =
+        val onWindowsSynchronized: () -> Unit =
             if (moveToLowerLayer) {
                 // First add the temporary window, then hide the overlapping taskbar background.
-                context.addWindowView(
-                    separateWindowForTaskbarBackground,
-                    separateWindowLayoutParams
-                );
-                { controllers.taskbarDragLayerController.setIsBackgroundDrawnElsewhere(true) }
+                if (separateWindowForTaskbarBackground?.isAttachedToWindow == false) {
+                    overlayWindowManager?.addView(
+                        separateWindowForTaskbarBackground,
+                        separateWindowLayoutParams,
+                    )
+                }
+                val syncAction = {
+                    controllers.taskbarDragLayerController.setIsBackgroundDrawnElsewhere(true)
+                }
+                syncAction
             } else {
                 // First reapply the original taskbar background, then remove the temporary window.
-                controllers.taskbarDragLayerController.setIsBackgroundDrawnElsewhere(false);
-                { context.removeWindowView(separateWindowForTaskbarBackground) }
+                controllers.taskbarDragLayerController.setIsBackgroundDrawnElsewhere(false)
+                val syncAction = {
+                    if (separateWindowForTaskbarBackground?.isAttachedToWindow == true) {
+                        overlayWindowManager?.removeViewImmediate(
+                            separateWindowForTaskbarBackground
+                        )
+                    }
+                }
+                syncAction
             }
 
         if (skipAnim) {
@@ -179,7 +196,7 @@ class VoiceInteractionWindowController(val context: TaskbarActivityContext) :
                 ViewRootSync.synchronizeNextDraw(
                     separateWindowForTaskbarBackground!!,
                     context.dragLayer,
-                    onWindowsSynchronized
+                    onWindowsSynchronized,
                 )
             }
         }

@@ -17,27 +17,34 @@ package com.android.launcher3.taskbar.bubbles;
 
 import static android.os.Process.THREAD_PRIORITY_BACKGROUND;
 
-import static com.android.launcher3.util.Executors.MAIN_EXECUTOR;
+import static com.android.launcher3.util.Executors.getTaskbarUiThread;
 import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_BOUNCER_SHOWING;
-import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_IME_SHOWING;
-import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_IME_SWITCHER_SHOWING;
+import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_DIALOG_SHOWING;
+import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_IME_VISIBLE;
 import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_NOTIFICATION_PANEL_EXPANDED;
 import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_QUICK_SETTINGS_EXPANDED;
 import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_STATUS_BAR_KEYGUARD_SHOWING;
 import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_STATUS_BAR_KEYGUARD_SHOWING_OCCLUDED;
 
 import android.annotation.BinderThread;
+import android.annotation.NonNull;
 import android.annotation.Nullable;
+import android.app.ActivityTaskManager;
 import android.content.Context;
 import android.graphics.Point;
 import android.os.Bundle;
 import android.os.SystemProperties;
 import android.util.ArrayMap;
 import android.util.Log;
+import android.view.View;
 
+import com.android.launcher3.taskbar.TaskbarActivityContext;
 import com.android.launcher3.taskbar.TaskbarSharedState;
 import com.android.launcher3.taskbar.bubbles.stashing.BubbleStashController;
+import com.android.launcher3.util.BubbleProtoLog;
 import com.android.launcher3.util.Executors.SimpleThreadFactory;
+import com.android.launcher3.util.MultiPropertyFactory;
+import com.android.launcher3.util.SafeCloseable;
 import com.android.quickstep.SystemUiProxy;
 import com.android.systemui.shared.system.QuickStepContract.SystemUiStateFlags;
 import com.android.wm.shell.Flags;
@@ -46,6 +53,7 @@ import com.android.wm.shell.shared.bubbles.BubbleBarLocation;
 import com.android.wm.shell.shared.bubbles.BubbleBarUpdate;
 import com.android.wm.shell.shared.bubbles.BubbleInfo;
 import com.android.wm.shell.shared.bubbles.RemovedBubble;
+import com.android.wm.shell.shared.bubbles.logging.BubbleLog;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -63,7 +71,7 @@ import java.util.concurrent.Executors;
  *
  * <p>For details around the behavior of the bubble bar, see {@link BubbleBarView}.
  */
-public class BubbleBarController extends IBubblesListener.Stub {
+public class BubbleBarController {
 
     private static final String TAG = "BubbleBarController";
     private static final boolean DEBUG = false;
@@ -91,10 +99,9 @@ public class BubbleBarController extends IBubblesListener.Stub {
     private static final long MASK_HIDE_BUBBLE_BAR = SYSUI_STATE_BOUNCER_SHOWING
             | SYSUI_STATE_STATUS_BAR_KEYGUARD_SHOWING
             | SYSUI_STATE_STATUS_BAR_KEYGUARD_SHOWING_OCCLUDED
-            | SYSUI_STATE_IME_SHOWING
             | SYSUI_STATE_NOTIFICATION_PANEL_EXPANDED
             | SYSUI_STATE_QUICK_SETTINGS_EXPANDED
-            | SYSUI_STATE_IME_SWITCHER_SHOWING;
+            | SYSUI_STATE_DIALOG_SHOWING;
 
     private static final long MASK_HIDE_HANDLE_VIEW = SYSUI_STATE_BOUNCER_SHOWING
             | SYSUI_STATE_STATUS_BAR_KEYGUARD_SHOWING
@@ -107,10 +114,13 @@ public class BubbleBarController extends IBubblesListener.Stub {
     private final Context mContext;
     private final BubbleBarView mBarView;
     private final ArrayMap<String, BubbleBarBubble> mBubbles = new ArrayMap<>();
+    private final ArrayMap<String, BubbleBarBubble> mSuppressedBubbles = new ArrayMap<>();
 
     private static final Executor BUBBLE_STATE_EXECUTOR = Executors.newSingleThreadExecutor(
             new SimpleThreadFactory("BubbleStateUpdates-", THREAD_PRIORITY_BACKGROUND));
     private final SystemUiProxy mSystemUiProxy;
+
+    private SafeCloseable mListenerCleanup;
 
     private BubbleBarItem mSelectedBubble;
 
@@ -118,15 +128,12 @@ public class BubbleBarController extends IBubblesListener.Stub {
     private BubbleBarViewController mBubbleBarViewController;
     private BubbleStashController mBubbleStashController;
     private Optional<BubbleStashedHandleViewController> mBubbleStashedHandleViewController;
-    private BubblePinController mBubblePinController;
     private BubbleCreator mBubbleCreator;
     private BubbleBarLocationListener mBubbleBarLocationListener;
 
-    // Cache last sent top coordinate to avoid sending duplicate updates to shell
-    private int mLastSentBubbleBarTop;
+    private int mLastSentBubbleBarTopToScreenBottom;
 
     private boolean mIsImeVisible = false;
-
     /**
      * Similar to {@link BubbleBarUpdate} but rather than {@link BubbleInfo}s it uses
      * {@link BubbleBarBubble}s so that it can be used to update the views.
@@ -145,6 +152,7 @@ public class BubbleBarController extends IBubblesListener.Stub {
         Point expandedViewDropTargetSize;
         boolean showOverflow;
         boolean showOverflowChanged;
+        boolean suppressAnimation;
 
         // These need to be loaded in the background
         BubbleBarBubble addedBubble;
@@ -165,6 +173,7 @@ public class BubbleBarController extends IBubblesListener.Stub {
             expandedViewDropTargetSize = update.expandedViewDropTargetSize;
             showOverflow = update.showOverflow;
             showOverflowChanged = update.showOverflowChanged;
+            suppressAnimation = update.suppressAnimation;
         }
     }
 
@@ -173,11 +182,20 @@ public class BubbleBarController extends IBubblesListener.Stub {
         mBarView = bubbleView; // Need the view for inflating bubble views.
 
         mSystemUiProxy = SystemUiProxy.INSTANCE.get(context);
+        BubbleLog.addLogger(new BubbleProtoLog());
     }
 
     public void onDestroy() {
-        mSystemUiProxy.setBubblesListener(null);
+        if (mListenerCleanup != null) {
+            mListenerCleanup.close();
+            mListenerCleanup = null;
+        }
+
         // Saves bubble bar state
+        mSharedState.bubbleBarExpanded = mBubbleBarViewController.isExpanded();
+        mSharedState.bubbleBarStashed = mBubbleStashController.isStashed();
+        mSharedState.bubbleBarHasOverflow = mBubbleBarViewController.isOverflowAdded();
+        mSharedState.selectedBubbleKey = mSelectedBubble != null ? mSelectedBubble.getKey() : null;
         BubbleInfo[] bubbleInfoItems = new BubbleInfo[mBubbles.size()];
         mBubbles.values().forEach(bubbleBarBubble -> {
             int index = mBubbleBarViewController.bubbleViewIndex(bubbleBarBubble.getView());
@@ -188,6 +206,10 @@ public class BubbleBarController extends IBubblesListener.Stub {
             }
         });
         mSharedState.bubbleInfoItems = Arrays.asList(bubbleInfoItems);
+        mSharedState.suppressedBubbleInfoItems = new ArrayList<>(mSuppressedBubbles.size());
+        for (int i = 0; i < mSuppressedBubbles.size(); i++) {
+            mSharedState.suppressedBubbleInfoItems.add(mSuppressedBubbles.valueAt(i).getInfo());
+        }
     }
 
     /** Initializes controllers. */
@@ -198,7 +220,6 @@ public class BubbleBarController extends IBubblesListener.Stub {
         mBubbleBarViewController = bubbleControllers.bubbleBarViewController;
         mBubbleStashController = bubbleControllers.bubbleStashController;
         mBubbleStashedHandleViewController = bubbleControllers.bubbleStashedHandleViewController;
-        mBubblePinController = bubbleControllers.bubblePinController;
         mBubbleCreator = bubbleControllers.bubbleCreator;
         mBubbleBarLocationListener = bubbleBarLocationListener;
 
@@ -215,7 +236,10 @@ public class BubbleBarController extends IBubblesListener.Stub {
             mBubbleBarLocationListener.onBubbleBarLocationUpdated(
                     mBubbleBarViewController.getBubbleBarLocation());
             if (sBubbleBarEnabled) {
-                mSystemUiProxy.setBubblesListener(this);
+                if (mListenerCleanup != null) mListenerCleanup.close();
+                mListenerCleanup = mSystemUiProxy.getBubblesListeners()
+                        .register(new BubbleBarListener(this));
+                mSystemUiProxy.setHasBubbleBar(true);
             }
         });
     }
@@ -224,19 +248,59 @@ public class BubbleBarController extends IBubblesListener.Stub {
      * Updates the bubble bar, handle bar, and stash controllers based on sysui state flags.
      */
     public void updateStateForSysuiFlags(@SystemUiStateFlags long flags) {
-        boolean hideBubbleBar = (flags & MASK_HIDE_BUBBLE_BAR) != 0;
-        mBubbleBarViewController.setHiddenForSysui(hideBubbleBar);
+        mIsImeVisible = (flags & SYSUI_STATE_IME_VISIBLE) != 0 && isImeDocked();
 
-        boolean hideHandleView = (flags & MASK_HIDE_HANDLE_VIEW) != 0;
-        mBubbleStashedHandleViewController.ifPresent(
-                controller -> controller.setHiddenForSysui(hideHandleView));
+        boolean hideBubbleBar = (flags & MASK_HIDE_BUBBLE_BAR) != 0 || mIsImeVisible;
+        boolean hideHandleView = (flags & MASK_HIDE_HANDLE_VIEW) != 0 || mIsImeVisible;
+        updateHiddenState(hideBubbleBar, hideHandleView);
 
         boolean sysuiLocked = (flags & MASK_SYSUI_LOCKED) != 0;
         mBubbleStashController.setSysuiLocked(sysuiLocked);
-        mIsImeVisible = (flags & SYSUI_STATE_IME_SHOWING) != 0;
+        mBubbleBarViewController.setSysuiLocked(sysuiLocked);
+    }
+
+    private void updateHiddenState(boolean hideBubbleBar, boolean hideHandleView) {
+        mBubbleBarViewController.setHiddenForSysui(hideBubbleBar);
+        mBubbleStashedHandleViewController.ifPresent(controller -> {
+            controller.setHiddenForSysui(hideHandleView);
+            MultiPropertyFactory<View>.MultiProperty handleViewAlpha =
+                    mBubbleStashController.getHandleViewAlpha();
+            boolean shouldShowHandleView = handleViewAlpha != null
+                    && !hideHandleView
+                    && mBubbleStashController.isStashed()
+                    && mBubbleBarViewController.hasBubbles();
+            if (shouldShowHandleView) {
+                // TODO: (b/273592694) animate it?
+                handleViewAlpha.setValue(1f);
+            }
+        });
         if (mIsImeVisible) {
             mBubbleBarViewController.onImeVisible();
         }
+    }
+
+    /**
+     * Should be called when Ime inset is changed to determine if bubble bar should be hidden.
+     */
+    public void onImeInsetChanged() {
+        if (!Flags.fixBubbleBarStashingWithHardwareKeyboard()) {
+            return;
+        }
+        if (isImeDocked() && !mIsImeVisible) {
+            mIsImeVisible = true;
+            updateHiddenState(true, true);
+        }
+    }
+
+    /**
+     * Returns whether the IME is visible and docked.
+     */
+    private boolean isImeDocked() {
+        if (Flags.fixBubbleBarStashingWithHardwareKeyboard()
+                && mContext instanceof TaskbarActivityContext) {
+            return ((TaskbarActivityContext) mContext).isImeDocked();
+        }
+        return true;
     }
 
     //
@@ -244,10 +308,17 @@ public class BubbleBarController extends IBubblesListener.Stub {
     //
 
     @BinderThread
-    @Override
-    public void onBubbleStateChange(Bundle bundle) {
+    private void onBubbleStateChange(Bundle bundle) {
         bundle.setClassLoader(BubbleBarUpdate.class.getClassLoader());
         BubbleBarUpdate update = bundle.getParcelable("update", BubbleBarUpdate.class);
+        if (update == null) {
+            Log.e(TAG, "Update info missing from bubble state change");
+            return;
+        }
+        if (update.bubbleRootTaskId != ActivityTaskManager.INVALID_TASK_ID) {
+            // Cache bubble root task id if it is set in the update
+            BubbleHelper.updateBubbleRootTaskId(update.bubbleRootTaskId);
+        }
         BubbleBarViewUpdate viewUpdate = new BubbleBarViewUpdate(update);
         if (update.addedBubble != null
                 || update.updatedBubble != null
@@ -277,12 +348,11 @@ public class BubbleBarController extends IBubblesListener.Stub {
                     }
                     viewUpdate.currentBubbles = currentBubbles;
                 }
-                MAIN_EXECUTOR.execute(() -> applyViewChanges(viewUpdate));
+                getTaskbarUiThread().execute(() -> applyViewChanges(viewUpdate));
             });
         } else {
             // No bubbles to load, immediately apply the changes.
-            BUBBLE_STATE_EXECUTOR.execute(
-                    () -> MAIN_EXECUTOR.execute(() -> applyViewChanges(viewUpdate)));
+            getTaskbarUiThread().execute(() -> applyViewChanges(viewUpdate));
         }
     }
 
@@ -290,8 +360,32 @@ public class BubbleBarController extends IBubblesListener.Stub {
         if (sharedState.bubbleBarLocation != null) {
             updateBubbleBarLocationInternal(sharedState.bubbleBarLocation);
         }
-        List<BubbleInfo> bubbleInfos = sharedState.bubbleInfoItems;
-        if (bubbleInfos == null || bubbleInfos.isEmpty()) return;
+        List<BubbleInfo> savedBubbles = sharedState.bubbleInfoItems;
+        boolean hasSavedBubbles = savedBubbles != null && !savedBubbles.isEmpty();
+        if (hasSavedBubbles) {
+            restoreSavedBubbles(savedBubbles);
+        }
+        restoreSuppressed(sharedState.suppressedBubbleInfoItems);
+        if (hasSavedBubbles) {
+            if (sharedState.bubbleBarHasOverflow) {
+                mBubbleBarViewController.showOverflow(true);
+            }
+            setSelectedBubbleInternal(mBubbles.get(sharedState.selectedBubbleKey));
+            if (sharedState.bubbleBarExpanded) {
+                // We don't want state restore to have side effects which update the Shell state.
+                // Use the method for setting expanded state from sysui as that won't trigger an
+                // update back to Shell.
+                mBubbleBarViewController.setExpandedFromSysui(/* isExpanded= */ true,
+                        /* animate= */ false);
+            } else if (sharedState.bubbleBarStashed) {
+                mBubbleStashController.stashBubbleBarImmediate();
+            } else {
+                mBubbleStashController.showBubbleBarImmediate();
+            }
+        }
+    }
+
+    private void restoreSavedBubbles(List<BubbleInfo> bubbleInfos) {
         // Iterate in reverse because new bubbles are added in front and the list is in order.
         for (int i = bubbleInfos.size() - 1; i >= 0; i--) {
             BubbleBarBubble bubble = mBubbleCreator.populateBubble(mContext,
@@ -300,11 +394,29 @@ public class BubbleBarController extends IBubblesListener.Stub {
                 Log.e(TAG, "Could not instantiate BubbleBarBubble for " + bubbleInfos.get(i));
                 continue;
             }
-            addBubbleInternally(bubble, /* isExpanding= */ false, /* suppressAnimation= */ true);
+            mBubbles.put(bubble.getKey(), bubble);
+            mBubbleBarViewController.restoreBubble(bubble);
+        }
+    }
+
+    private void restoreSuppressed(List<BubbleInfo> bubbleInfos) {
+        if (bubbleInfos == null || bubbleInfos.isEmpty()) return;
+        for (BubbleInfo bubbleInfo : bubbleInfos.reversed()) {
+            BubbleBarBubble bb = mBubbleCreator.populateBubble(mContext, bubbleInfo,
+                    mBarView, /* existingBubble= */
+                    null);
+            if (bb != null) {
+                mSuppressedBubbles.put(bb.getKey(), bb);
+            }
         }
     }
 
     private void applyViewChanges(BubbleBarViewUpdate update) {
+        if (update.initialState) {
+            // it is possible that we tried to notify shell too early with the bubble bar bounds,
+            // so force update shell about the bubble bar bounds in the initial handshake.
+            onBubbleBarBoundsChanged(/* forceUpdate= */ true);
+        }
         final boolean isCollapsed = (update.expandedChanged && !update.expanded)
                 || (!update.expandedChanged && !mBubbleBarViewController.isExpanded());
         final boolean isExpanding = update.expandedChanged && update.expanded;
@@ -312,34 +424,51 @@ public class BubbleBarController extends IBubblesListener.Stub {
         // enabling gesture nav. also suppress animation if the bubble bar is hidden for sysui e.g.
         // the shade is open, or we're locked.
         final boolean suppressAnimation =
-                update.initialState || mBubbleBarViewController.isHiddenForSysui() || mIsImeVisible;
+                update.initialState || update.suppressAnimation
+                        || mBubbleBarViewController.isHiddenForSysui() || mIsImeVisible;
 
         if (update.initialState && mSharedState.hasSavedBubbles()) {
             // clear restored state
             mBubbleBarViewController.removeAllBubbles();
             mBubbles.clear();
+            // During the initial sync, Shell's update might not have the correct overflow
+            // state yet. Trust our restored state in this case to prevent the overflow
+            // button from disappearing on rotation.
+            mBubbleBarViewController.showOverflow(
+                    mSharedState.bubbleBarHasOverflow || update.showOverflow);
         }
 
+        if (update.addedBubble != null) {
+            mBubbles.put(update.addedBubble.getKey(), update.addedBubble);
+        }
         BubbleBarBubble bubbleToSelect = null;
-
+        if (update.selectedBubbleKey != null) {
+            if (mSelectedBubble == null
+                    || !update.selectedBubbleKey.equals(mSelectedBubble.getKey())) {
+                BubbleBarBubble newlySelected = mBubbles.get(update.selectedBubbleKey);
+                if (newlySelected != null) {
+                    bubbleToSelect = newlySelected;
+                }
+            }
+        }
         if (Flags.enableOptionalBubbleOverflow()
                 && update.showOverflowChanged && !update.showOverflow && update.addedBubble != null
-                && update.removedBubbles.isEmpty()) {
+                && update.removedBubbles.isEmpty()
+                && !mBubbles.isEmpty()) {
             // A bubble was added from the overflow (& now it's empty / not showing)
-            mBubbles.put(update.addedBubble.getKey(), update.addedBubble);
-            mBubbleBarViewController.removeOverflowAndAddBubble(update.addedBubble);
+            mBubbleBarViewController.removeOverflowAndAddBubble(update.addedBubble, bubbleToSelect);
         } else if (update.addedBubble != null && update.removedBubbles.size() == 1) {
             // we're adding and removing a bubble at the same time. handle this as a single update.
             RemovedBubble removedBubble = update.removedBubbles.get(0);
             BubbleBarBubble bubbleToRemove = mBubbles.remove(removedBubble.getKey());
-            mBubbles.put(update.addedBubble.getKey(), update.addedBubble);
             boolean showOverflow = update.showOverflowChanged && update.showOverflow;
             if (bubbleToRemove != null) {
                 mBubbleBarViewController.addBubbleAndRemoveBubble(update.addedBubble,
-                        bubbleToRemove, isExpanding, suppressAnimation, showOverflow);
+                        bubbleToRemove, bubbleToSelect, isExpanding, suppressAnimation,
+                        showOverflow);
             } else {
                 mBubbleBarViewController.addBubble(update.addedBubble, isExpanding,
-                        suppressAnimation);
+                        suppressAnimation, bubbleToSelect);
                 Log.w(TAG, "trying to remove bubble that doesn't exist: " + removedBubble.getKey());
             }
         } else {
@@ -352,7 +481,7 @@ public class BubbleBarController extends IBubblesListener.Stub {
                     if (bubble != null && overflowNeedsToBeAdded) {
                         // First removal, show the overflow
                         overflowNeedsToBeAdded = false;
-                        mBubbleBarViewController.addOverflowAndRemoveBubble(bubble);
+                        mBubbleBarViewController.addOverflowAndRemoveBubble(bubble, bubbleToSelect);
                     } else if (bubble != null) {
                         mBubbleBarViewController.removeBubble(bubble);
                     } else {
@@ -362,9 +491,8 @@ public class BubbleBarController extends IBubblesListener.Stub {
                 }
             }
             if (update.addedBubble != null) {
-                mBubbles.put(update.addedBubble.getKey(), update.addedBubble);
                 mBubbleBarViewController.addBubble(update.addedBubble, isExpanding,
-                        suppressAnimation);
+                        suppressAnimation, bubbleToSelect);
             }
             if (Flags.enableOptionalBubbleOverflow()
                     && update.showOverflowChanged
@@ -375,12 +503,10 @@ public class BubbleBarController extends IBubblesListener.Stub {
 
         // if a bubble was updated upstream, but removed before the update was received, add it back
         if (update.updatedBubble != null && !mBubbles.containsKey(update.updatedBubble.getKey())) {
-            mBubbles.put(update.updatedBubble.getKey(), update.updatedBubble);
-            mBubbleBarViewController.addBubble(
-                    update.updatedBubble, isExpanding, suppressAnimation);
+            addBubbleInternally(update.updatedBubble, isExpanding, suppressAnimation);
         }
 
-        if (update.addedBubble != null && isCollapsed) {
+        if (update.addedBubble != null && isCollapsed && bubbleToSelect == null) {
             // If we're collapsed, the most recently added bubble will be selected.
             bubbleToSelect = update.addedBubble;
         }
@@ -390,8 +516,11 @@ public class BubbleBarController extends IBubblesListener.Stub {
             for (int i = update.currentBubbles.size() - 1; i >= 0; i--) {
                 BubbleBarBubble bubble = update.currentBubbles.get(i);
                 if (bubble != null) {
+                    if (bubble.getKey().equals(update.selectedBubbleKey)) {
+                        bubbleToSelect = bubble;
+                    }
                     addBubbleInternally(bubble, isExpanding, suppressAnimation);
-                    if (isCollapsed) {
+                    if (isCollapsed && bubbleToSelect == null) {
                         // If we're collapsed, the most recently added bubble will be selected.
                         bubbleToSelect = bubble;
                     }
@@ -405,14 +534,36 @@ public class BubbleBarController extends IBubblesListener.Stub {
             mBubbleBarViewController.showOverflow(true);
         }
 
-        // Update the visibility if this is the initial state or if there are no bubbles.
+        if (update.suppressedBubbleKey != null) {
+            BubbleBarBubble bb = mBubbles.remove(update.suppressedBubbleKey);
+            if (bb != null) {
+                mSuppressedBubbles.put(update.suppressedBubbleKey, bb);
+                mBubbleBarViewController.removeBubble(bb);
+            }
+        }
+        if (update.unsuppressedBubbleKey != null) {
+            BubbleBarBubble bb = mSuppressedBubbles.remove(update.unsuppressedBubbleKey);
+            if (bb != null) {
+                // Unsuppressing an existing bubble should not cause the bar to expand or animate
+                addBubbleInternally(bb, /* isExpanding= */ false, /* suppressAnimation= */ true);
+                if (mBubbleBarViewController.isHiddenForNoBubbles()) {
+                    mBubbleBarViewController.setHiddenForBubbles(false);
+                }
+            }
+        }
+
+        // Update the visibility if this is the initial state, if there are no bubbles, or if the
+        // animation is suppressed.
         // If this is the initial bubble, the bubble bar will become visible as part of the
         // animation.
-        if (update.initialState || mBubbles.isEmpty()) {
+        if (update.initialState || mBubbles.isEmpty() || suppressAnimation) {
             mBubbleBarViewController.setHiddenForBubbles(mBubbles.isEmpty());
         }
         mBubbleStashedHandleViewController.ifPresent(
                 controller -> controller.setHiddenForBubbles(mBubbles.isEmpty()));
+        if (update.initialState && !mBubbles.isEmpty()) {
+            mBubbleBarViewController.onInitialBubblesAdded();
+        }
 
         if (mBubbles.isEmpty()) {
             // all bubbles were removed. clear the selected bubble
@@ -439,45 +590,26 @@ public class BubbleBarController extends IBubblesListener.Stub {
                 mBubbleBarViewController.reorderBubbles(newOrder);
             }
         }
-        if (update.suppressedBubbleKey != null) {
-            // TODO: (b/273316505) handle suppression
-        }
-        if (update.unsuppressedBubbleKey != null) {
-            // TODO: (b/273316505) handle suppression
-        }
-        if (update.selectedBubbleKey != null) {
-            if (mSelectedBubble == null
-                    || !update.selectedBubbleKey.equals(mSelectedBubble.getKey())) {
-                BubbleBarBubble newlySelected = mBubbles.get(update.selectedBubbleKey);
-                if (newlySelected != null) {
-                    bubbleToSelect = newlySelected;
-                } else {
-                    Log.w(TAG, "trying to select bubble that doesn't exist:"
-                            + update.selectedBubbleKey);
-                }
-            }
-        }
         if (bubbleToSelect != null) {
             setSelectedBubbleInternal(bubbleToSelect);
+        } else if (update.initialState && BubbleBarOverflow.KEY.equals(update.selectedBubbleKey)) {
+            // this is the initial update with the overflow selected which could happen after
+            // unfolding with the overflow expanded
+            setSelectedBubbleInternal(mBubbleBarViewController.getOverflowBubble());
         }
         if (update.shouldShowEducation) {
             mBubbleBarViewController.prepareToShowEducation();
         }
         if (update.expandedChanged) {
-            if (update.expanded != mBubbleBarViewController.isExpanded()) {
-                mBubbleBarViewController.setExpandedFromSysui(update.expanded);
-            } else {
-                Log.w(TAG, "expansion was changed but is the same");
-            }
+            // If we start as expanded, show bar immediately without waiting for animation.
+            boolean animate = !update.initialState;
+            mBubbleBarViewController.setExpandedFromSysui(update.expanded, animate);
         }
         if (update.bubbleBarLocation != null) {
             mSharedState.bubbleBarLocation = update.bubbleBarLocation;
             if (update.bubbleBarLocation != mBubbleBarViewController.getBubbleBarLocation()) {
                 updateBubbleBarLocationInternal(update.bubbleBarLocation);
             }
-        }
-        if (update.expandedViewDropTargetSize != null) {
-            mBubblePinController.setDropTargetSize(update.expandedViewDropTargetSize);
         }
     }
 
@@ -491,8 +623,8 @@ public class BubbleBarController extends IBubblesListener.Stub {
     /** Tells WMShell to show the currently selected bubble. */
     public void showSelectedBubble() {
         if (getSelectedBubbleKey() != null) {
-            mLastSentBubbleBarTop = mBarView.getRestingTopPositionOnScreen();
-            mSystemUiProxy.showBubble(getSelectedBubbleKey(), mLastSentBubbleBarTop);
+            mLastSentBubbleBarTopToScreenBottom = mBarView.getTopToScreenBottom();
+            mSystemUiProxy.showBubble(getSelectedBubbleKey(), mLastSentBubbleBarTopToScreenBottom);
         } else {
             Log.w(TAG, "Trying to show the selected bubble but it's null");
         }
@@ -546,14 +678,19 @@ public class BubbleBarController extends IBubblesListener.Stub {
         mBubbleBarLocationListener.onBubbleBarLocationUpdated(location);
     }
 
-    @Override
     public void animateBubbleBarLocation(BubbleBarLocation bubbleBarLocation) {
-        MAIN_EXECUTOR.execute(
+        getTaskbarUiThread().execute(
                 () -> {
                     mBubbleBarViewController.animateBubbleBarLocation(bubbleBarLocation);
                     mBubbleBarLocationListener.onBubbleBarLocationAnimated(bubbleBarLocation);
                 });
     }
+
+    private void showBubbleBarDropTargetAt(@Nullable BubbleBarLocation location) {
+        getTaskbarUiThread().execute(
+                () -> mBubbleBarViewController.showBubbleBarDropTargetAt(location));
+    }
+
 
     /** Notifies WMShell to show the expanded view. */
     void showExpandedView() {
@@ -565,17 +702,25 @@ public class BubbleBarController extends IBubblesListener.Stub {
     //
 
     private void onBubbleBarBoundsChanged() {
-        int newTop = mBarView.getRestingTopPositionOnScreen();
-        if (newTop != mLastSentBubbleBarTop) {
-            mLastSentBubbleBarTop = newTop;
-            mSystemUiProxy.updateBubbleBarTopOnScreen(newTop);
+        onBubbleBarBoundsChanged(/* forceUpdate= */ false);
+    }
+
+    private void onBubbleBarBoundsChanged(boolean forceUpdate) {
+        if (mBarView.getBubbleBarBounds().height() <= 0) {
+            return;
+        }
+        int bubbleBarTopToScreenBottom = mBarView.getTopToScreenBottom();
+        if (bubbleBarTopToScreenBottom != mLastSentBubbleBarTopToScreenBottom || forceUpdate) {
+            mLastSentBubbleBarTopToScreenBottom = bubbleBarTopToScreenBottom;
+            mSystemUiProxy.updateBubbleBarTopToScreenBottom(bubbleBarTopToScreenBottom);
         }
     }
 
     private void addBubbleInternally(BubbleBarBubble bubble, boolean isExpanding,
             boolean suppressAnimation) {
         mBubbles.put(bubble.getKey(), bubble);
-        mBubbleBarViewController.addBubble(bubble, isExpanding, suppressAnimation);
+        mBubbleBarViewController.addBubble(bubble, isExpanding,
+                suppressAnimation, /* bubbleToSelect = */ null);
     }
 
     /** Listener of {@link BubbleBarLocation} updates. */
@@ -586,5 +731,47 @@ public class BubbleBarController extends IBubblesListener.Stub {
 
         /** Called when {@link BubbleBarLocation} is updated permanently. */
         void onBubbleBarLocationUpdated(BubbleBarLocation location);
+    }
+
+    /**
+     * {@link IBubblesListener.Stub} that wraps {@link BubbleBarController} as host obj and
+     * allow clearing it so that:
+     * 1. Launcher process doesn't accumulate expensive {@link #mContext} objects which cannot be
+     * GCed until remote process runs GC to clear the binder objects. This will reduce the high
+     * water mark memory usage for client process.
+     * 2. Leak canary doesn't raise false positive alarms.
+     */
+    private static class BubbleBarListener extends IBubblesListener.Stub {
+
+        private final BubbleBarController mController;
+
+        BubbleBarListener(@NonNull BubbleBarController controller) {
+            mController = controller;
+        }
+
+        @BinderThread
+        @Override
+        public void onBubbleStateChange(Bundle bundle) {
+            BubbleBarController controller = mController;
+            if (controller != null) {
+                controller.onBubbleStateChange(bundle);
+            }
+        }
+
+        @Override
+        public void animateBubbleBarLocation(BubbleBarLocation bubbleBarLocation) {
+            BubbleBarController controller = mController;
+            if (controller != null) {
+                controller.animateBubbleBarLocation(bubbleBarLocation);
+            }
+        }
+
+        @Override
+        public void showBubbleBarDropTargetAt(@Nullable BubbleBarLocation location) {
+            BubbleBarController controller = mController;
+            if (controller != null) {
+                controller.showBubbleBarDropTargetAt(location);
+            }
+        }
     }
 }

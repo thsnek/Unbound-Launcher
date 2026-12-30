@@ -20,7 +20,7 @@ internal fun Context.group(first: Boolean, last: Boolean) = GradientDrawable().a
 }
 
 class About : Activity() {
-    private val source = "https://github.com/thsnek/android_packages_apps_Trebuchet"
+    private val source = "https://github.com/thsnek/Unbound-Launcher"
     private val issuesUrl = "$source/issues/new/choose"
     private val version by lazy { packageManager.getPackageInfo(packageName, 0).versionName.orEmpty() }
     override fun attachBaseContext(base: Context) = super.attachBaseContext(Custom.themed(base))
@@ -40,7 +40,17 @@ class About : Activity() {
 
     private fun installedChangelog(): ReleaseNotesDoc = ReleaseNotesDoc(
         headline = "Unbound $version",
-        intro = listOf("First release.")
+        intro = listOf("Upgraded to the LineageOS 24.0 Trebuchet base while keeping all Unbound customizations and in-place upgrade compatibility."),
+        sections = listOf(
+            ReleaseSection(
+                title = "What's new",
+                blocks = listOf(
+                    ReleaseBlock(true, "Rebased on LineageOS 24.0 Launcher3 (09d68252) and SystemUI libraries (0e181d3d)."),
+                    ReleaseBlock(true, "Preserved existing layouts, widgets, folders, gestures, icon packs, custom icons, and settings across updates."),
+                    ReleaseBlock(true, "Updated OTA release checks for the Unbound-Launcher repository while keeping Unbound Core isolated.")
+                )
+            )
+        )
     )
 
     private var countdown: Toast? = null
@@ -110,9 +120,13 @@ class About : Activity() {
             setPadding(dp(20), dp(8), dp(20), dp(8))
             setOnClickListener { onVersionTapped() }
         })
-        body.addView(text("LineageOS 22.2 · Android 15",14,R.color.ub_secondary).apply {
+        body.addView(text("LineageOS 24.0 · Android 17",14,R.color.ub_secondary).apply {
             gravity = Gravity.CENTER
-            setPadding(0,dp(4),0,dp(12))
+            setPadding(0,dp(4),0,dp(2))
+        })
+        body.addView(text("Launcher3 09d68252 · SystemUI 0e181d3d",12,R.color.ub_secondary).apply {
+            gravity = Gravity.CENTER
+            setPadding(0,0,0,dp(12))
         })
         body.addView(com.google.android.material.button.MaterialButton(this).apply {
             text = "Check for updates"
@@ -155,8 +169,8 @@ class About : Activity() {
         section("Project")
         credit("Unbound developer","Creator and maintainer","",true,true,R.mipmap.unbound)
         section("Upstream")
-        credit("LineageOS","Launcher platform","https://lineageos.org/",true,false,R.drawable.ub_lineageos)
-        credit("Trebuchet","Upstream launcher","https://github.com/LineageOS/android_packages_apps_Trebuchet",false,false,R.drawable.ub_home)
-        credit("Android Open Source Project","Launcher3 and SystemUI","https://source.android.com/",false,true,R.drawable.ub_android)
+        credit("LineageOS","LineageOS 24.0 platform","https://lineageos.org/",true,false,R.drawable.ub_lineageos)
+        credit("Trebuchet (Launcher3)","lineage-24.0 · 09d68252","https://github.com/LineageOS/android_packages_apps_Launcher3",false,false,R.drawable.ub_home)
+        credit("Android Open Source Project","Launcher3 and SystemUI · 0e181d3d","https://source.android.com/",false,true,R.drawable.ub_android)
     }
 }

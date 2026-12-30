@@ -15,94 +15,78 @@
  */
 package com.android.launcher3
 
-import android.app.admin.DevicePolicyManager
 import android.content.Context
-import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.os.UserHandle
-import android.text.TextUtils
 import android.util.Log
-import android.util.Pair
-import androidx.annotation.WorkerThread
-import com.android.launcher3.celllayout.CellPosMapper
+import androidx.annotation.GuardedBy
+import androidx.annotation.VisibleForTesting
+import com.android.launcher3.dagger.ApplicationContext
+import com.android.launcher3.dagger.LauncherAppSingleton
 import com.android.launcher3.icons.IconCache
-import com.android.launcher3.model.AddWorkspaceItemsTask
+import com.android.launcher3.logging.DumpManager
+import com.android.launcher3.logging.DumpManager.LauncherDumpable
 import com.android.launcher3.model.AllAppsList
-import com.android.launcher3.model.BaseLauncherBinder
+import com.android.launcher3.model.BaseLauncherBinder.BaseLauncherBinderFactory
 import com.android.launcher3.model.BgDataModel
-import com.android.launcher3.model.CacheDataUpdatedTask
+import com.android.launcher3.model.BgDataModel.ModificationSource.UISurface
+import com.android.launcher3.model.IModelWriter
 import com.android.launcher3.model.ItemInstallQueue
 import com.android.launcher3.model.LoaderTask
+import com.android.launcher3.model.LoaderTask.LoaderTaskFactory
 import com.android.launcher3.model.ModelDbController
 import com.android.launcher3.model.ModelDelegate
+import com.android.launcher3.model.ModelInitializer
 import com.android.launcher3.model.ModelLauncherCallbacks
 import com.android.launcher3.model.ModelTaskController
-import com.android.launcher3.model.ModelWriter
-import com.android.launcher3.model.PackageUpdatedTask
-import com.android.launcher3.model.ReloadStringCacheTask
-import com.android.launcher3.model.ShortcutsChangedTask
-import com.android.launcher3.model.UserLockStateChangedTask
-import com.android.launcher3.model.WidgetsFilterDataProvider
-import com.android.launcher3.model.data.ItemInfo
+import com.android.launcher3.model.ModelWriterFactory
 import com.android.launcher3.model.data.WorkspaceItemInfo
+import com.android.launcher3.model.tasks.CacheDataUpdatedTask
 import com.android.launcher3.pm.UserCache
-import com.android.launcher3.shortcuts.ShortcutRequest
-import com.android.launcher3.testing.shared.TestProtocol.sDebugTracing
-import com.android.launcher3.util.Executors.MAIN_EXECUTOR
+import com.android.launcher3.util.DaggerSingletonTracker
 import com.android.launcher3.util.Executors.MODEL_EXECUTOR
-import com.android.launcher3.util.PackageManagerHelper
 import com.android.launcher3.util.PackageUserKey
-import com.android.launcher3.util.Preconditions
-import java.io.FileDescriptor
+import com.android.launcher3.views.ActivityContext
 import java.io.PrintWriter
 import java.util.concurrent.CancellationException
-import java.util.function.Consumer
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionStage
+import javax.inject.Inject
+import javax.inject.Named
+import javax.inject.Provider
 
 /**
  * Maintains in-memory state of the Launcher. It is expected that there should be only one
  * LauncherModel object held in a static. Also provide APIs for updating the database state for the
  * Launcher.
  */
-class LauncherModel(
-    private val context: Context,
-    private val mApp: LauncherAppState,
+@LauncherAppSingleton
+class LauncherModel
+@Inject
+constructor(
+    @ApplicationContext private val context: Context,
+    private val taskControllerProvider: Provider<ModelTaskController>,
     private val iconCache: IconCache,
-    private val widgetsFilterDataProvider: WidgetsFilterDataProvider,
-    appFilter: AppFilter,
-    mPmHelper: PackageManagerHelper,
-    isPrimaryInstance: Boolean,
-) {
+    private val installQueue: ItemInstallQueue,
+    @Named("ICONS_DB") dbFileName: String?,
+    initializer: ModelInitializer,
+    lifecycle: DaggerSingletonTracker,
+    val modelDelegate: ModelDelegate,
+    private val mBgAllAppsList: AllAppsList,
+    private val mBgDataModel: BgDataModel,
+    private val loaderFactory: LoaderTaskFactory,
+    private val binderFactory: BaseLauncherBinderFactory,
+    val modelDbController: ModelDbController,
+    private val modelWriterFactory: ModelWriterFactory,
+    dumpManager: DumpManager,
+) : LauncherDumpable {
 
     private val mCallbacksList = ArrayList<BgDataModel.Callbacks>(1)
 
-    // < only access in worker thread >
-    private val mBgAllAppsList = AllAppsList(iconCache, appFilter)
-
-    /**
-     * All the static data should be accessed on the background thread, A lock should be acquired on
-     * this object when accessing any data from this model.
-     */
-    private val mBgDataModel = BgDataModel()
-
-    val modelDelegate: ModelDelegate =
-        ModelDelegate.newInstance(
-            context,
-            mApp,
-            mPmHelper,
-            mBgAllAppsList,
-            mBgDataModel,
-            isPrimaryInstance,
-        )
-
-    val modelDbController = ModelDbController(context)
-
     private val mLock = Any()
 
-    private var mLoaderTask: LoaderTask? = null
-    private var mIsLoaderTaskRunning = false
-
-    // only allow this once per reboot to reload work apps
-    private var mShouldReloadWorkProfile = true
+    @GuardedBy("mLock") private var mLoaderTask: LoaderTask? = null
+    @GuardedBy("mLock") private var mLoadCompleteFuture = CompletableFuture<Unit>()
 
     // Indicates whether the current model data is valid or not.
     // We start off with everything not loaded. After that, we assume that
@@ -128,138 +112,66 @@ class LauncherModel(
         }
     }
 
-    fun newModelCallbacks() = ModelLauncherCallbacks(this::enqueueModelUpdateTask)
-
-    /** Adds the provided items to the workspace. */
-    fun addAndBindAddedWorkspaceItems(itemList: List<Pair<ItemInfo?, Any?>?>) {
-        callbacks.forEach { it.preAddApps() }
-        enqueueModelUpdateTask(AddWorkspaceItemsTask(itemList))
+    init {
+        if (!dbFileName.isNullOrEmpty()) {
+            initializer.initialize(this)
+        }
+        lifecycle.addCloseable { destroy() }
+        modelDelegate.init(this, mBgAllAppsList, mBgDataModel)
+        lifecycle.addCloseable(dumpManager.register(this))
     }
+
+    fun newModelCallbacks() = ModelLauncherCallbacks(this::enqueueModelUpdateTask)
 
     fun getWriter(
         verifyChanges: Boolean,
-        cellPosMapper: CellPosMapper?,
+        activity: ActivityContext,
         owner: BgDataModel.Callbacks?,
-    ) = ModelWriter(mApp.context, this, mBgDataModel, verifyChanges, cellPosMapper, owner)
-
-    /** Returns the [WidgetsFilterDataProvider] that manages widget filters. */
-    fun getWidgetsFilterDataProvider(): WidgetsFilterDataProvider {
-        return widgetsFilterDataProvider
-    }
-
-    /** Called when the icon for an app changes, outside of package event */
-    @WorkerThread
-    fun onAppIconChanged(packageName: String, user: UserHandle) {
-        // Update the icon for the calendar package
-        enqueueModelUpdateTask(PackageUpdatedTask(PackageUpdatedTask.OP_UPDATE, user, packageName))
-        ShortcutRequest(context, user).forPackage(packageName).query(ShortcutRequest.PINNED).let {
-            if (it.isNotEmpty()) {
-                enqueueModelUpdateTask(ShortcutsChangedTask(packageName, it, user, false))
-            }
-        }
-    }
-
-    /** Called when the workspace items have drastically changed */
-    fun onWorkspaceUiChanged() {
-        MODEL_EXECUTOR.execute(modelDelegate::workspaceLoadComplete)
-    }
+    ): IModelWriter =
+        modelWriterFactory.create(verifyChanges, activity.cellPosMapper, UISurface(activity), owner)
 
     /** Called when the model is destroyed */
     fun destroy() {
         mModelDestroyed = true
-        MODEL_EXECUTOR.execute {
-            modelDelegate.destroy()
-            widgetsFilterDataProvider.destroy()
-        }
-    }
-
-    fun onBroadcastIntent(intent: Intent) {
-        if (DEBUG_RECEIVER || sDebugTracing) Log.d(TAG, "onReceive intent=$intent")
-        when (intent.action) {
-            Intent.ACTION_LOCALE_CHANGED,
-            LauncherAppState.ACTION_FORCE_ROLOAD ->
-                // If we have changed locale we need to clear out the labels in all apps/workspace.
-                forceReload()
-            DevicePolicyManager.ACTION_DEVICE_POLICY_RESOURCE_UPDATED ->
-                enqueueModelUpdateTask(ReloadStringCacheTask(this.modelDelegate))
-        }
-    }
-
-    /**
-     * Called then there use a user event
-     *
-     * @see UserCache.addUserEventListener
-     */
-    fun onUserEvent(user: UserHandle, action: String) {
-        when (action) {
-            Intent.ACTION_MANAGED_PROFILE_AVAILABLE -> {
-                if (mShouldReloadWorkProfile) {
-                    forceReload()
-                } else {
-                    enqueueModelUpdateTask(
-                        PackageUpdatedTask(PackageUpdatedTask.OP_USER_AVAILABILITY_CHANGE, user)
-                    )
-                }
-                mShouldReloadWorkProfile = false
-            }
-            Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE -> {
-                mShouldReloadWorkProfile = false
-                enqueueModelUpdateTask(
-                    PackageUpdatedTask(PackageUpdatedTask.OP_USER_AVAILABILITY_CHANGE, user)
-                )
-            }
-            UserCache.ACTION_PROFILE_LOCKED ->
-                enqueueModelUpdateTask(UserLockStateChangedTask(user, false))
-            UserCache.ACTION_PROFILE_UNLOCKED ->
-                enqueueModelUpdateTask(UserLockStateChangedTask(user, true))
-            Intent.ACTION_MANAGED_PROFILE_REMOVED -> {
-                LauncherPrefs.get(mApp.context).put(LauncherPrefs.WORK_EDU_STEP, 0)
-                forceReload()
-            }
-            UserCache.ACTION_PROFILE_ADDED,
-            UserCache.ACTION_PROFILE_REMOVED -> forceReload()
-            UserCache.ACTION_PROFILE_AVAILABLE,
-            UserCache.ACTION_PROFILE_UNAVAILABLE -> {
-                // This broadcast is only available when android.os.Flags.allowPrivateProfile() is
-                // set. For Work-profile this broadcast will be sent in addition to
-                // ACTION_MANAGED_PROFILE_AVAILABLE/UNAVAILABLE. So effectively, this if block only
-                // handles the non-work profile case.
-                enqueueModelUpdateTask(
-                    PackageUpdatedTask(PackageUpdatedTask.OP_USER_AVAILABILITY_CHANGE, user)
-                )
-            }
-        }
+        MODEL_EXECUTOR.execute { modelDelegate.destroy() }
     }
 
     /**
      * Reloads the workspace items from the DB and re-binds the workspace. This should generally not
-     * be called as DB updates are automatically followed by UI update
+     * be called as DB updates are automatically followed by UI update. Calling this too early may
+     * cause missing icons or widgets during restore process.
      */
-    fun forceReload() {
+    @VisibleForTesting
+    fun forceReload(callerName: String): CompletionStage<Unit> {
         synchronized(mLock) {
-            // Stop any existing loaders first, so they don't set mModelLoaded to true later
-            stopLoader()
             mModelLoaded = false
+            return startLoader(callerName)
         }
-        rebindCallbacks()
     }
 
+    /** Reloads the model if it is already in use */
+    fun reloadIfActive(callerName: String): CompletionStage<Unit> =
+        if (isActive()) forceReload(callerName) else CompletableFuture.completedFuture(Unit)
+
     /** Rebinds all existing callbacks with already loaded model */
-    fun rebindCallbacks() {
-        if (hasCallbacks()) {
-            startLoader()
+    fun rebindCallbacks(reason: String) {
+        if (useModelRepositoryBinding() && isActive()) {
+            MODEL_EXECUTOR.execute { mBgDataModel.dispatchRebind(reason) }
+        } else {
+            if (synchronized(mCallbacksList) { mCallbacksList.isNotEmpty() }) {
+                startLoader(reason)
+            }
         }
     }
 
     /** Removes an existing callback */
     fun removeCallbacks(callbacks: BgDataModel.Callbacks) {
+        if (useModelRepositoryBinding()) return
         synchronized(mCallbacksList) {
-            Preconditions.assertUIThread()
             if (mCallbacksList.remove(callbacks)) {
-                if (stopLoader()) {
-                    // Rebind existing callbacks
-                    startLoader()
-                }
+
+                // Restart the task in case it was already running
+                if (mLoaderTask != null) startLoader("removeCallbacks")
             }
         }
     }
@@ -270,103 +182,79 @@ class LauncherModel(
      * @return true if workspace load was performed synchronously
      */
     fun addCallbacksAndLoad(callbacks: BgDataModel.Callbacks): Boolean {
+        require(!useModelRepositoryBinding()) { "Use home repository directly" }
         synchronized(mLock) {
-            addCallbacks(callbacks)
-            return startLoader(arrayOf(callbacks))
+            synchronized(mCallbacksList) { mCallbacksList.add(callbacks) }
+            return startLoader("addCallbacksAndLoad", arrayOf(callbacks)).isDone
         }
     }
 
-    /** Adds a callbacks to receive model updates */
-    fun addCallbacks(callbacks: BgDataModel.Callbacks) {
-        Preconditions.assertUIThread()
-        synchronized(mCallbacksList) { mCallbacksList.add(callbacks) }
+    /** Activates the LauncherModel and begins loading data */
+    fun activate() {
+        synchronized(mLock) { if (!isActive()) startLoader("activate") }
     }
 
-    /**
-     * Starts the loader. Tries to bind {@params synchronousBindPage} synchronously if possible.
-     *
-     * @return true if the page could be bound synchronously.
-     */
-    fun startLoader() = startLoader(arrayOf())
+    /** Starts the loader, and returns a completion stage indicating when the loading is complete */
+    fun startLoader(callerName: String): CompletionStage<Unit> = startLoader(callerName, arrayOf())
 
-    private fun startLoader(newCallbacks: Array<BgDataModel.Callbacks>): Boolean {
+    private fun startLoader(
+        callerName: String,
+        newCallbacks: Array<BgDataModel.Callbacks>,
+    ): CompletableFuture<Unit> {
+        if (mModelDestroyed) return CompletableFuture.completedFuture(Unit)
         // Enable queue before starting loader. It will get disabled in Launcher#finishBindingItems
-        ItemInstallQueue.INSTANCE.get(context).pauseModelPush(ItemInstallQueue.FLAG_LOADER_RUNNING)
+        installQueue.pauseModelPush(ItemInstallQueue.FLAG_LOADER_RUNNING)
         synchronized(mLock) {
             // If there is already one running, tell it to stop.
-            val wasRunning = stopLoader()
-            val bindDirectly = mModelLoaded && !mIsLoaderTaskRunning
+            val oldTask = mLoaderTask
+            mLoaderTask = null
+            oldTask?.stopLocked(callerName)
+
+            val wasRunning = oldTask != null
+            val bindDirectly = mModelLoaded && !wasRunning
             val bindAllCallbacks = wasRunning || !bindDirectly || newCallbacks.isEmpty()
             val callbacksList = if (bindAllCallbacks) callbacks else newCallbacks
-            if (callbacksList.isNotEmpty()) {
-                // Clear any pending bind-runnables from the synchronized load process.
-                callbacksList.forEach { MAIN_EXECUTOR.execute(it::clearPendingBinds) }
+            val launcherBinder = binderFactory.createBinder(callbacksList)
+            if (bindDirectly) {
+                // Divide the set of loaded items into those that we are binding synchronously,
+                // and everything else that is to be bound normally (asynchronously).
+                launcherBinder.bindWorkspace(bindAllCallbacks, /* isBindSync= */ true)
+                // For now, continue posting the binding of AllApps as there are other
+                // issues that arise from that.
+                launcherBinder.bindAllApps()
+                launcherBinder.bindWidgets()
 
-                val launcherBinder =
-                    BaseLauncherBinder(mApp, mBgDataModel, mBgAllAppsList, callbacksList)
-                if (bindDirectly) {
-                    // Divide the set of loaded items into those that we are binding synchronously,
-                    // and everything else that is to be bound normally (asynchronously).
-                    launcherBinder.bindWorkspace(bindAllCallbacks, /* isBindSync= */ true)
-                    // For now, continue posting the binding of AllApps as there are other
-                    // issues that arise from that.
-                    launcherBinder.bindAllApps()
-                    launcherBinder.bindDeepShortcuts()
-                    launcherBinder.bindWidgets()
-                    return true
-                } else {
-                    mLoaderTask =
-                        LoaderTask(
-                            mApp,
-                            mBgAllAppsList,
-                            mBgDataModel,
-                            this.modelDelegate,
-                            launcherBinder,
-                            widgetsFilterDataProvider,
-                        )
+                if (Flags.simplifiedLauncherModelBinding())
+                    installQueue.resumeModelPush(ItemInstallQueue.FLAG_LOADER_RUNNING)
+                return CompletableFuture.completedFuture(Unit)
+            } else {
+                val task = loaderFactory.newLoaderTask(callerName, launcherBinder)
+                mLoaderTask = task
 
-                    // Always post the loader task, instead of running directly
-                    // (even on same thread) so that we exit any nested synchronized blocks
-                    MODEL_EXECUTOR.post(mLoaderTask)
-                }
+                val lastFuture = mLoadCompleteFuture
+
+                // Complete the last future when this completes, only if it wasn't already completed
+                mLoadCompleteFuture = CompletableFuture<Unit>()
+                mLoadCompleteFuture.thenApply { lastFuture.complete(it) }
+
+                // Always post the loader task, instead of running directly
+                // (even on same thread) so that we exit any nested synchronized blocks
+                MODEL_EXECUTOR.post(task)
+                return mLoadCompleteFuture
             }
-        }
-        return false
-    }
-
-    /**
-     * If there is already a loader task running, tell it to stop.
-     *
-     * @return true if an existing loader was stopped.
-     */
-    private fun stopLoader(): Boolean {
-        synchronized(mLock) {
-            val oldTask: LoaderTask? = mLoaderTask
-            mLoaderTask = null
-            if (oldTask != null) {
-                oldTask.stopLocked()
-                return true
-            }
-            return false
         }
     }
 
     /**
-     * Loads the model if not loaded
+     * Checks whether the launcher model is active.
      *
-     * @param callback called with the data model upon successful load or null on model thread.
+     * @return true if the model is loaded or if loader task is running.
      */
-    fun loadAsync(callback: Consumer<BgDataModel?>) {
-        synchronized(mLock) {
-            if (!mModelLoaded && !mIsLoaderTaskRunning) {
-                startLoader()
-            }
-        }
-        MODEL_EXECUTOR.post { callback.accept(if (isModelLoaded()) mBgDataModel else null) }
-    }
+    fun isActive(): Boolean = mModelLoaded || mLoaderTask != null
 
     inner class LoaderTransaction(task: LoaderTask) : AutoCloseable {
         private var mTask: LoaderTask? = null
+        private var mIsCommitted = false
 
         init {
             synchronized(mLock) {
@@ -375,7 +263,6 @@ class LauncherModel(
                 }
                 this@LauncherModel.lastLoadId++
                 mTask = task
-                mIsLoaderTaskRunning = true
                 mModelLoaded = false
             }
         }
@@ -383,8 +270,13 @@ class LauncherModel(
         fun commit() {
             synchronized(mLock) {
                 // Everything loaded bind the data.
-                mModelLoaded = true
+                if (mLoaderTask === mTask) {
+                    mModelLoaded = true
+                    mIsCommitted = true
+                }
             }
+            if (Flags.simplifiedLauncherModelBinding())
+                installQueue.resumeModelPush(ItemInstallQueue.FLAG_LOADER_RUNNING)
         }
 
         override fun close() {
@@ -392,8 +284,14 @@ class LauncherModel(
                 // If we are still the last one to be scheduled, remove ourselves.
                 if (mLoaderTask === mTask) {
                     mLoaderTask = null
+                    if (mIsCommitted) {
+                        mLoadCompleteFuture.complete(Unit)
+                    }
+                    Log.e(
+                        TAG,
+                        "Loader task completed, name: [${mTask?.name}], mIsCommitted=$mIsCommitted",
+                    )
                 }
-                mIsLoaderTaskRunning = false
             }
         }
     }
@@ -423,16 +321,22 @@ class LauncherModel(
     /** Called when the labels for the widgets has updated in the icon cache. */
     fun onWidgetLabelsUpdated(updatedPackages: HashSet<String?>, user: UserHandle) {
         enqueueModelUpdateTask { taskController, dataModel, _ ->
-            dataModel.widgetsModel.onPackageIconsUpdated(updatedPackages, user, mApp)
+            dataModel.widgetsModel.onPackageIconsUpdated(updatedPackages, user)
             taskController.bindUpdatedWidgets(dataModel)
         }
     }
 
-    /** Called when the widget filters are refreshed and available to bind to the model. */
-    fun onWidgetFiltersLoaded() {
-        enqueueModelUpdateTask { taskController, dataModel, _ ->
-            dataModel.widgetsModel.updateWidgetFilters(widgetsFilterDataProvider)
-            taskController.bindUpdatedWidgets(dataModel)
+    /**
+     * Runs [consumer] on [MODEL_EXECUTOR] with a snapshot of currently loaded apps without
+     * dropping the request while non-app loader phases (widgets/shortcuts) are still running.
+     */
+    fun runWithAllApps(consumer: java.util.function.Consumer<List<com.android.launcher3.model.data.AppInfo>>) {
+        if (mModelDestroyed) {
+            consumer.accept(emptyList())
+            return
+        }
+        MODEL_EXECUTOR.execute {
+            consumer.accept(ArrayList(mBgAllAppsList.data))
         }
     }
 
@@ -445,25 +349,7 @@ class LauncherModel(
                 // Loader has not yet run.
                 return@execute
             }
-            task.execute(
-                ModelTaskController(mApp, mBgDataModel, mBgAllAppsList, this, MAIN_EXECUTOR),
-                mBgDataModel,
-                mBgAllAppsList,
-            )
-        }
-    }
-
-    /**
-     * Runs [consumer] on [MODEL_EXECUTOR] with a snapshot of currently loaded apps without
-     * dropping the request while non-app loader phases (widgets/shortcuts) are still running.
-     */
-    fun runWithAllApps(consumer: Consumer<List<com.android.launcher3.model.data.AppInfo>>) {
-        if (mModelDestroyed) {
-            consumer.accept(emptyList())
-            return
-        }
-        MODEL_EXECUTOR.execute {
-            consumer.accept(ArrayList(mBgAllAppsList.data))
+            task.execute(taskControllerProvider.get(), mBgDataModel, mBgAllAppsList)
         }
     }
 
@@ -480,7 +366,7 @@ class LauncherModel(
     }
 
     fun updateAndBindWorkspaceItem(si: WorkspaceItemInfo, info: ShortcutInfo) {
-        enqueueModelUpdateTask { taskController, _, _ ->
+        enqueueModelUpdateTask { taskController, dataModel, _ ->
             si.updateFromDeepShortcutInfo(info, context)
             iconCache.getShortcutIcon(si, info)
             taskController.getModelWriter().updateItemInDatabase(si)
@@ -490,13 +376,13 @@ class LauncherModel(
 
     fun refreshAndBindWidgetsAndShortcuts(packageUser: PackageUserKey?) {
         enqueueModelUpdateTask { taskController, dataModel, _ ->
-            dataModel.widgetsModel.update(taskController.app, packageUser)
+            dataModel.widgetsModel.update(packageUser)
             taskController.bindUpdatedWidgets(dataModel)
         }
     }
 
-    fun dumpState(prefix: String?, fd: FileDescriptor?, writer: PrintWriter, args: Array<String?>) {
-        if (args.isNotEmpty() && TextUtils.equals(args[0], "--all")) {
+    override fun dump(prefix: String, writer: PrintWriter, args: Array<String>?) {
+        if (args?.getOrNull(0) == "--all") {
             writer.println(prefix + "All apps list: size=" + mBgAllAppsList.data.size)
             for (info in mBgAllAppsList.data) {
                 writer.println(
@@ -505,12 +391,7 @@ class LauncherModel(
             }
             writer.println()
         }
-        modelDelegate.dump(prefix, fd, writer, args)
-        mBgDataModel.dump(prefix, fd, writer, args)
     }
-
-    /** Returns true if there are any callbacks attached to the model */
-    fun hasCallbacks() = synchronized(mCallbacksList) { mCallbacksList.isNotEmpty() }
 
     /** Returns an array of currently attached callbacks */
     val callbacks: Array<BgDataModel.Callbacks>
@@ -521,8 +402,12 @@ class LauncherModel(
         }
 
     companion object {
-        private const val DEBUG_RECEIVER = false
-
         const val TAG = "Launcher.Model"
+
+        @JvmStatic
+        fun useModelRepositoryBinding() =
+            Flags.bindModelUsingRepository() &&
+                Flags.modelRepository() &&
+                Flags.simplifiedLauncherModelBinding()
     }
 }

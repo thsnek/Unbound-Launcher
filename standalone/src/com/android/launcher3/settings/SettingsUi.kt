@@ -233,7 +233,7 @@ class SettingsUi(private val fragment: PreferenceFragmentCompat) {
         dialog(p.title!!).setView(content).setNegativeButton(android.R.string.cancel,null)
             .setPositiveButton(android.R.string.ok) { _,_ ->
                 prefs.edit().putInt(k,slider.value.toInt()).apply()
-                if (k in setOf("ub_columns","ub_visible_rows","ub_padding")) profile.onConfigChanged(a.applicationContext)
+                if (k in setOf("ub_columns","ub_visible_rows","ub_padding")) profile.onConfigChanged()
                 changed()
                 summary(p)
             }.show()
@@ -261,7 +261,7 @@ class SettingsUi(private val fragment: PreferenceFragmentCompat) {
                 val app = LauncherAppState.getInstance(a)
                 Executors.MODEL_EXECUTOR.execute {
                     val fits = runCatching {
-                        app.model.modelDbController.query("favorites",arrayOf("_id"),
+                        app.model.modelDbController.query(arrayOf("_id"),
                             "(container=-100 AND (cellX+spanX>? OR cellY+spanY>?)) OR (container=-101 AND screen>=?)",
                             arrayOf("$x","$y","$n"),null).use { !it.moveToFirst() }
                     }.getOrDefault(false)
@@ -270,8 +270,8 @@ class SettingsUi(private val fragment: PreferenceFragmentCompat) {
                         if (!fits) message("Move items out of the removed cells first.")
                         else {
                             prefs.edit().putInt("ub_cols",x).putInt("ub_rows",y).putInt("ub_count",n).apply()
-                            DeviceGridState(x,y,n,profile.deviceType,profile.dbFile).writeToPrefs(a.applicationContext)
-                            profile.onConfigChanged(a.applicationContext)
+                            DeviceGridState(x,y,n,profile.deviceType,profile.dbFile,profile.gridType).writeToPrefs(a.applicationContext)
+                            profile.onConfigChanged()
                             changed()
                             summary(p)
                         }

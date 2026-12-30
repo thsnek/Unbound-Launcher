@@ -15,31 +15,38 @@
  */
 package com.android.quickstep;
 
-import static android.view.Display.DEFAULT_DISPLAY;
 import static android.view.Surface.ROTATION_0;
 
 import static com.android.launcher3.MotionEventsUtils.isTrackpadMultiFingerSwipe;
 import static com.android.launcher3.MotionEventsUtils.isTrackpadScroll;
-import static com.android.launcher3.util.DisplayController.CHANGE_ACTIVE_SCREEN;
-import static com.android.launcher3.util.DisplayController.CHANGE_ALL;
-import static com.android.launcher3.util.DisplayController.CHANGE_NAVIGATION_MODE;
-import static com.android.launcher3.util.DisplayController.CHANGE_ROTATION;
-import static com.android.launcher3.util.DisplayController.CHANGE_SUPPORTED_BOUNDS;
-import static com.android.launcher3.util.Executors.UI_HELPER_EXECUTOR;
+import static com.android.launcher3.concurrent.annotations.LightweightBackgroundPriority.UI;
+import static com.android.launcher3.display.LauncherDisplayInfo.CHANGE_ACTIVE_SCREEN;
+import static com.android.launcher3.display.LauncherDisplayInfo.CHANGE_ALL;
+import static com.android.launcher3.display.LauncherDisplayInfo.CHANGE_NAVIGATION_MODE;
+import static com.android.launcher3.display.LauncherDisplayInfo.CHANGE_ROTATION;
+import static com.android.launcher3.display.LauncherDisplayInfo.CHANGE_SUPPORTED_BOUNDS;
+import static com.android.launcher3.util.Executors.MAIN_EXECUTOR;
 import static com.android.launcher3.util.NavigationMode.THREE_BUTTONS;
 
+import android.annotation.NonNull;
 import android.content.Context;
 import android.content.res.Resources;
+import android.util.Log;
 import android.view.MotionEvent;
 import android.view.OrientationEventListener;
 
+import com.android.app.displaylib.PerDisplayRepository;
+import com.android.launcher3.concurrent.annotations.LightweightBackground;
+import com.android.launcher3.dagger.PerDisplayCleanupTask;
+import com.android.launcher3.dagger.PerDisplaySingleton;
+import com.android.launcher3.dagger.WindowContext;
+import com.android.launcher3.display.DisplayController;
+import com.android.launcher3.display.LauncherDisplayInfo;
 import com.android.launcher3.testing.shared.TestProtocol;
-import com.android.launcher3.util.DisplayController;
-import com.android.launcher3.util.DisplayController.DisplayInfoChangeListener;
-import com.android.launcher3.util.DisplayController.Info;
-import com.android.launcher3.util.MainThreadInitializedObject;
+import com.android.launcher3.util.DaggerSingletonObject;
+import com.android.launcher3.util.ListenableDiffAwareRef;
 import com.android.launcher3.util.NavigationMode;
-import com.android.launcher3.util.SafeCloseable;
+import com.android.quickstep.dagger.QuickstepBaseAppComponent;
 import com.android.quickstep.util.RecentsOrientedState;
 import com.android.systemui.shared.Flags;
 import com.android.systemui.shared.system.QuickStepContract;
@@ -47,26 +54,31 @@ import com.android.systemui.shared.system.TaskStackChangeListener;
 import com.android.systemui.shared.system.TaskStackChangeListeners;
 
 import java.io.PrintWriter;
-import java.util.ArrayList;
+import java.util.concurrent.Executor;
+
+import javax.inject.Inject;
 
 /**
  * Helper class for transforming touch events
  */
-public class RotationTouchHelper implements DisplayInfoChangeListener, SafeCloseable {
+@PerDisplaySingleton
+public class RotationTouchHelper {
 
-    public static final MainThreadInitializedObject<RotationTouchHelper> INSTANCE =
-            new MainThreadInitializedObject<>(RotationTouchHelper::new);
+    public static final DaggerSingletonObject<PerDisplayRepository<RotationTouchHelper>>
+            REPOSITORY_INSTANCE = new DaggerSingletonObject<>(
+            QuickstepBaseAppComponent::getRotationTouchHelperRepository);
+    private static final String TAG = "RotationTouchHelper";
 
-    private OrientationTouchTransformer mOrientationTouchTransformer;
-    private DisplayController mDisplayController;
-    private int mDisplayId;
+    private final OrientationTouchTransformer mOrientationTouchTransformer;
+    private final DisplayController mDisplayController;
+    private final SystemUiProxy mSystemUiProxy;
+    private final int mDisplayId;
+    private final Executor mLightweightBackgroundExecutor;
     private int mDisplayRotation;
-
-    private final ArrayList<Runnable> mOnDestroyActions = new ArrayList<>();
 
     private NavigationMode mMode = THREE_BUTTONS;
 
-    private TaskStackChangeListener mFrozenTaskListener = new TaskStackChangeListener() {
+    private final TaskStackChangeListener mFrozenTaskListener = new TaskStackChangeListener() {
         @Override
         public void onRecentTaskListFrozenChanged(boolean frozen) {
             mTaskListFrozen = frozen;
@@ -93,7 +105,7 @@ public class RotationTouchHelper implements DisplayInfoChangeListener, SafeClose
         }
     };
 
-    private Runnable mExitOverviewRunnable = new Runnable() {
+    private final Runnable mExitOverviewRunnable = new Runnable() {
         @Override
         public void run() {
             mInOverview = false;
@@ -107,7 +119,7 @@ public class RotationTouchHelper implements DisplayInfoChangeListener, SafeClose
      * rotates rotates the device to match that orientation, this triggers calls to sysui to adjust
      * the navbar.
      */
-    private OrientationEventListener mOrientationListener;
+    private final OrientationEventListener mOrientationListener;
     private int mSensorRotation = ROTATION_0;
     /**
      * This is the configuration of the foreground app or the app that will be in the foreground
@@ -120,7 +132,6 @@ public class RotationTouchHelper implements DisplayInfoChangeListener, SafeClose
      * would indicate the user's intention to rotate the foreground app.
      */
     private boolean mPrioritizeDeviceRotation = false;
-    private Runnable mOnDestroyFrozenTaskRunnable;
     /**
      * Set to true when user swipes to recents. In recents, we ignore the state of the recents
      * task list being frozen or not to allow the user to keep interacting with nav bar rotation
@@ -129,39 +140,41 @@ public class RotationTouchHelper implements DisplayInfoChangeListener, SafeClose
      */
     private boolean mInOverview;
     private boolean mTaskListFrozen;
-    private final Context mContext;
+    private final Context mWindowContext;
 
-    /**
-     * Keeps track of whether destroy has been called for this instance. Mainly used for TAPL tests
-     * where multiple instances of RotationTouchHelper are being created. b/177316094
-     */
-    private boolean mNeedsInit = true;
+    @Inject
+    RotationTouchHelper(
+            @WindowContext Context windowContext,
+            DisplayController displayController,
+            SystemUiProxy systemUiProxy,
+            PerDisplayCleanupTask lifeCycle,
+            @LightweightBackground(priority = UI) Executor lightweightBackgroundExecutor
+        ) {
+        mWindowContext = windowContext;
+        mDisplayId = windowContext.getDisplayId();
+        mDisplayController = displayController;
+        mSystemUiProxy = systemUiProxy;
+        mLightweightBackgroundExecutor = lightweightBackgroundExecutor;
 
-    private RotationTouchHelper(Context context) {
-        mContext = context;
-        if (mNeedsInit) {
-            init();
-        }
-    }
-
-    public void init() {
-        if (!mNeedsInit) {
-            return;
-        }
-        mDisplayController = DisplayController.INSTANCE.get(mContext);
-        Resources resources = mContext.getResources();
-        mDisplayId = DEFAULT_DISPLAY;
-
+        Resources resources = mWindowContext.getResources();
         mOrientationTouchTransformer = new OrientationTouchTransformer(resources, mMode,
-                () -> QuickStepContract.getWindowCornerRadius(mContext));
+                () -> QuickStepContract.getWindowCornerRadius(mWindowContext));
 
-        // Register for navigation mode changes
-        mDisplayController.addChangeListener(this);
-        DisplayController.Info info = mDisplayController.getInfo();
-        onDisplayInfoChangedInternal(info, CHANGE_ALL, hasGestures(info.getNavigationMode()));
-        runOnDestroy(() -> mDisplayController.removeChangeListener(this));
+        // Register for navigation mode and rotation changes
+        ListenableDiffAwareRef<LauncherDisplayInfo, Integer> listenable =
+                mDisplayController.getListenable(mDisplayId);
+        if (listenable != null) {
+            lifeCycle.addCloseable(listenable.forEachChange(
+                    MAIN_EXECUTOR, this::onDisplayInfoChanged));
+        }
+        LauncherDisplayInfo info = mDisplayController.getInfoForDisplay(mDisplayId);
+        if (info != null) {
+            onDisplayInfoChanged(info, CHANGE_ALL);
+        } else {
+            Log.w(TAG, "Info null for display " + mDisplayId);
+        }
 
-        mOrientationListener = new OrientationEventListener(mContext) {
+        mOrientationListener = new OrientationEventListener(mWindowContext) {
             @Override
             public void onOrientationChanged(int degrees) {
                 int newRotation = RecentsOrientedState.getRotationForUserDegreesRotated(degrees,
@@ -180,40 +193,12 @@ public class RotationTouchHelper implements DisplayInfoChangeListener, SafeClose
                 }
             }
         };
-        runOnDestroy(() -> mOrientationListener.disable());
-        mNeedsInit = false;
-    }
 
-    private void setupOrientationSwipeHandler() {
-        TaskStackChangeListeners.getInstance().registerTaskStackListener(mFrozenTaskListener);
-        mOnDestroyFrozenTaskRunnable = () -> TaskStackChangeListeners.getInstance()
-                .unregisterTaskStackListener(mFrozenTaskListener);
-        runOnDestroy(mOnDestroyFrozenTaskRunnable);
-    }
-
-    private void destroyOrientationSwipeHandlerCallback() {
-        TaskStackChangeListeners.getInstance().unregisterTaskStackListener(mFrozenTaskListener);
-        mOnDestroyActions.remove(mOnDestroyFrozenTaskRunnable);
-    }
-
-    private void runOnDestroy(Runnable action) {
-        mOnDestroyActions.add(action);
-    }
-
-    @Override
-    public void close() {
-        destroy();
-    }
-
-    /**
-     * Cleans up all the registered listeners and receivers.
-     */
-    public void destroy() {
-        for (Runnable r : mOnDestroyActions) {
-            r.run();
-        }
-        mNeedsInit = true;
-        mOnDestroyActions.clear();
+        lifeCycle.addCloseable(() -> {
+            mOrientationListener.disable();
+            TaskStackChangeListeners.getInstance()
+                    .unregisterTaskStackListener(mFrozenTaskListener);
+        });
     }
 
     public boolean isTaskListFrozen() {
@@ -236,8 +221,13 @@ public class RotationTouchHelper implements DisplayInfoChangeListener, SafeClose
             return;
         }
 
-        mOrientationTouchTransformer.createOrAddTouchRegion(mDisplayController.getInfo(),
-                "RTH.updateGestureTouchRegions");
+        LauncherDisplayInfo info = mDisplayController.getInfoForDisplay(mDisplayId);
+        if (info != null) {
+            mOrientationTouchTransformer.createOrAddTouchRegion(info,
+                    "RTH.updateGestureTouchRegions");
+        } else {
+            Log.w(TAG, "Info null for display " + mDisplayId);
+        }
     }
 
     /**
@@ -262,19 +252,14 @@ public class RotationTouchHelper implements DisplayInfoChangeListener, SafeClose
                 event.getY(pointerIndex));
     }
 
-    @Override
-    public void onDisplayInfoChanged(Context context, Info info, int flags) {
-        onDisplayInfoChangedInternal(info, flags, false);
-    }
-
-    private void onDisplayInfoChangedInternal(Info info, int flags, boolean forceRegister) {
+    private void onDisplayInfoChanged(@NonNull LauncherDisplayInfo displayInfo, int flags) {
         if ((flags & (CHANGE_ROTATION | CHANGE_ACTIVE_SCREEN | CHANGE_NAVIGATION_MODE
                 | CHANGE_SUPPORTED_BOUNDS)) != 0) {
-            mDisplayRotation = info.rotation;
+            mDisplayRotation = displayInfo.rotation;
 
             if (hasGestures(mMode)) {
                 updateGestureTouchRegions();
-                mOrientationTouchTransformer.createOrAddTouchRegion(info,
+                mOrientationTouchTransformer.createOrAddTouchRegion(displayInfo,
                         "RTH.onDisplayInfoChanged");
                 mCurrentAppRotation = mDisplayRotation;
 
@@ -296,16 +281,16 @@ public class RotationTouchHelper implements DisplayInfoChangeListener, SafeClose
         }
 
         if ((flags & CHANGE_NAVIGATION_MODE) != 0) {
-            NavigationMode newMode = info.getNavigationMode();
-            mOrientationTouchTransformer.setNavigationMode(newMode, mDisplayController.getInfo(),
-                    mContext.getResources());
+            NavigationMode newMode = displayInfo.getNavigationMode();
+            mOrientationTouchTransformer.setNavigationMode(newMode, displayInfo,
+                    mWindowContext.getResources());
 
-            if (forceRegister || (!hasGestures(mMode) && hasGestures(newMode))) {
-                setupOrientationSwipeHandler();
-            } else if (hasGestures(mMode) && !hasGestures(newMode)) {
-                destroyOrientationSwipeHandlerCallback();
+            TaskStackChangeListeners.getInstance()
+                    .unregisterTaskStackListener(mFrozenTaskListener);
+            if (hasGestures(newMode)) {
+                TaskStackChangeListeners.getInstance()
+                        .registerTaskStackListener(mFrozenTaskListener);
             }
-
             mMode = newMode;
         }
     }
@@ -315,11 +300,15 @@ public class RotationTouchHelper implements DisplayInfoChangeListener, SafeClose
     }
 
     /**
-     * Sets the gestural height.
+     * Touches within this number of pixels from the bottom of the screen can get intercepted to
+     * handle gesture navigation. Passing a value less than 0 will revert to a default value.
      */
     void setGesturalHeight(int newGesturalHeight) {
-        mOrientationTouchTransformer.setGesturalHeight(
-                newGesturalHeight, mDisplayController.getInfo(), mContext.getResources());
+        LauncherDisplayInfo displayInfo = mDisplayController.getInfoForDisplay(mDisplayId);
+        if (displayInfo != null) {
+            mOrientationTouchTransformer.setGesturalHeight(
+                    newGesturalHeight, displayInfo, mWindowContext.getResources());
+        }
     }
 
     /**
@@ -335,14 +324,17 @@ public class RotationTouchHelper implements DisplayInfoChangeListener, SafeClose
     }
 
     private void enableMultipleRegions(boolean enable) {
-        mOrientationTouchTransformer.enableMultipleRegions(enable, mDisplayController.getInfo());
+        LauncherDisplayInfo displayInfo = mDisplayController.getInfoForDisplay(mDisplayId);
+        if (displayInfo != null) {
+            mOrientationTouchTransformer.enableMultipleRegions(enable, displayInfo);
+        }
         notifySysuiOfCurrentRotation(mOrientationTouchTransformer.getQuickStepStartingRotation());
         if (enable && !mInOverview && !TestProtocol.sDisableSensorRotation) {
             // Clear any previous state from sensor manager
             mSensorRotation = mCurrentAppRotation;
-            UI_HELPER_EXECUTOR.execute(mOrientationListener::enable);
+            mLightweightBackgroundExecutor.execute(mOrientationListener::enable);
         } else {
-            UI_HELPER_EXECUTOR.execute(mOrientationListener::disable);
+            mLightweightBackgroundExecutor.execute(mOrientationListener::disable);
         }
     }
 
@@ -363,7 +355,7 @@ public class RotationTouchHelper implements DisplayInfoChangeListener, SafeClose
                 // If we're in landscape w/o ever quickswitching, show the navbar in landscape
                 enableMultipleRegions(true);
             }
-            containerInterface.onExitOverview(this, mExitOverviewRunnable);
+            containerInterface.onExitOverview(mExitOverviewRunnable);
         } else if (endTarget == GestureState.GestureEndTarget.HOME
                 || endTarget == GestureState.GestureEndTarget.ALL_APPS) {
             enableMultipleRegions(false);
@@ -390,8 +382,8 @@ public class RotationTouchHelper implements DisplayInfoChangeListener, SafeClose
     }
 
     private void notifySysuiOfCurrentRotation(int rotation) {
-        UI_HELPER_EXECUTOR.execute(() -> SystemUiProxy.INSTANCE.get(mContext)
-                .notifyPrioritizedRotation(rotation));
+        mLightweightBackgroundExecutor.execute(
+                () -> mSystemUiProxy.notifyPrioritizedRotation(rotation));
     }
 
     /**
@@ -399,7 +391,12 @@ public class RotationTouchHelper implements DisplayInfoChangeListener, SafeClose
      * notifies system UI of the primary rotation the user is interacting with
      */
     private void toggleSecondaryNavBarsForRotation() {
-        mOrientationTouchTransformer.setSingleActiveRegion(mDisplayController.getInfo());
+        LauncherDisplayInfo displayInfo = mDisplayController.getInfoForDisplay(mDisplayId);
+        if (displayInfo != null) {
+            mOrientationTouchTransformer.setSingleActiveRegion(displayInfo);
+        } else {
+            Log.w(TAG, "Info null for display " + mDisplayId);
+        }
         notifySysuiOfCurrentRotation(mOrientationTouchTransformer.getCurrentActiveRotation());
     }
 
@@ -416,10 +413,6 @@ public class RotationTouchHelper implements DisplayInfoChangeListener, SafeClose
         pw.println("  currentActiveRotation=" + getCurrentActiveRotation());
         pw.println("  displayRotation=" + getDisplayRotation());
         mOrientationTouchTransformer.dump(pw);
-    }
-
-    public OrientationTouchTransformer getOrientationTouchTransformer() {
-        return mOrientationTouchTransformer;
     }
 
     private boolean hasGestures(NavigationMode mode) {

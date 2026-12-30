@@ -15,14 +15,15 @@
  */
 package com.android.quickstep;
 
+import static android.app.ActivityTaskManager.INVALID_TASK_ID;
 import static android.app.WindowConfiguration.ACTIVITY_TYPE_UNDEFINED;
 import static android.app.WindowConfiguration.WINDOWING_MODE_PINNED;
-import static android.view.Display.DEFAULT_DISPLAY;
 
 import static com.android.launcher3.MotionEventsUtils.isTrackpadScroll;
-import static com.android.launcher3.util.DisplayController.CHANGE_ALL;
-import static com.android.launcher3.util.DisplayController.CHANGE_NAVIGATION_MODE;
-import static com.android.launcher3.util.DisplayController.CHANGE_ROTATION;
+import static com.android.launcher3.display.LauncherDisplayInfo.CHANGE_ALL;
+import static com.android.launcher3.display.LauncherDisplayInfo.CHANGE_NAVIGATION_MODE;
+import static com.android.launcher3.display.LauncherDisplayInfo.CHANGE_ROTATION;
+import static com.android.launcher3.util.Executors.MAIN_EXECUTOR;
 import static com.android.launcher3.util.NavigationMode.NO_BUTTON;
 import static com.android.launcher3.util.NavigationMode.THREE_BUTTONS;
 import static com.android.launcher3.util.SettingsCache.ONE_HANDED_ENABLED;
@@ -37,10 +38,11 @@ import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_D
 import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_DISABLE_GESTURE_PIP_ANIMATING;
 import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_DISABLE_GESTURE_SPLIT_INVOCATION;
 import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_HOME_DISABLED;
-import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_IME_SHOWING;
+import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_IME_VISIBLE;
 import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_MAGNIFICATION_OVERLAP;
 import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_NAV_BAR_HIDDEN;
 import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_NOTIFICATION_PANEL_EXPANDED;
+import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_NOTIFICATION_PANEL_VISIBLE;
 import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_ONE_HANDED_ACTIVE;
 import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_OVERVIEW_DISABLED;
 import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_QUICK_SETTINGS_EXPANDED;
@@ -52,7 +54,6 @@ import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_T
 import android.app.ActivityTaskManager;
 import android.content.Context;
 import android.graphics.Region;
-import android.inputmethodservice.InputMethodService;
 import android.net.Uri;
 import android.os.RemoteException;
 import android.os.SystemProperties;
@@ -62,14 +63,22 @@ import android.view.ViewConfiguration;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.annotation.VisibleForTesting;
 
-import com.android.launcher3.util.DisplayController;
-import com.android.launcher3.util.DisplayController.DisplayInfoChangeListener;
-import com.android.launcher3.util.DisplayController.Info;
+import com.android.app.displaylib.PerDisplayRepository;
+import com.android.launcher3.anim.AnimatedFloat;
+import com.android.launcher3.dagger.ApplicationContext;
+import com.android.launcher3.dagger.DisplayId;
+import com.android.launcher3.dagger.PerDisplayCleanupTask;
+import com.android.launcher3.dagger.PerDisplaySingleton;
+import com.android.launcher3.display.DisplayController;
+import com.android.launcher3.display.LauncherDisplayInfo;
+import com.android.launcher3.util.DaggerSingletonObject;
+import com.android.launcher3.util.ListenableDiffAwareRef;
 import com.android.launcher3.util.NavigationMode;
+import com.android.launcher3.util.SafeCloseable;
 import com.android.launcher3.util.SettingsCache;
 import com.android.quickstep.TopTaskTracker.CachedTaskInfo;
+import com.android.quickstep.dagger.QuickstepBaseAppComponent;
 import com.android.quickstep.util.ActiveGestureLog;
 import com.android.quickstep.util.ContextualSearchStateManager;
 import com.android.quickstep.util.GestureExclusionManager;
@@ -83,20 +92,37 @@ import com.android.systemui.shared.system.TaskStackChangeListener;
 import com.android.systemui.shared.system.TaskStackChangeListeners;
 
 import java.io.PrintWriter;
-import java.util.ArrayList;
+import java.util.function.Function;
+
+import javax.inject.Inject;
 
 /**
  * Manages the state of the system during a swipe up gesture.
  */
-public class RecentsAnimationDeviceState implements DisplayInfoChangeListener, ExclusionListener {
+@PerDisplaySingleton
+public class RecentsAnimationDeviceState implements ExclusionListener {
 
-    private static final String TAG = "RecentsAnimationDeviceState";
+    public static final int RESET_TO_DEFAULT_GESTURAL_HEIGHT = -1;
 
     static final String SUPPORT_ONE_HANDED_MODE = "ro.support_one_handed_mode";
 
     // TODO: Move to quickstep contract
     private static final float QUICKSTEP_TOUCH_SLOP_RATIO_TWO_BUTTON = 3f;
     private static final float QUICKSTEP_TOUCH_SLOP_RATIO_GESTURAL = 1.414f;
+
+    public static final DaggerSingletonObject<PerDisplayRepository<RecentsAnimationDeviceState>>
+            REPOSITORY_INSTANCE = new DaggerSingletonObject<>(
+            QuickstepBaseAppComponent::getRecentsAnimationDeviceStateRepository);
+
+    /** The SysUI state ignores trackpad, touch gestures, and keyboard shortcuts. */
+    private static final long GESTURE_OR_KB_SHORTCUT_DISABLING_STATES =
+            SYSUI_STATE_NOTIFICATION_PANEL_EXPANDED
+                    | SYSUI_STATE_STATUS_BAR_KEYGUARD_SHOWING
+                    | SYSUI_STATE_QUICK_SETTINGS_EXPANDED
+                    | SYSUI_STATE_MAGNIFICATION_OVERLAP
+                    | SYSUI_STATE_DEVICE_DREAMING
+                    | SYSUI_STATE_DISABLE_GESTURE_SPLIT_INVOCATION
+                    | SYSUI_STATE_DISABLE_GESTURE_PIP_ANIMATING;
 
     private final Context mContext;
     private final DisplayController mDisplayController;
@@ -106,11 +132,6 @@ public class RecentsAnimationDeviceState implements DisplayInfoChangeListener, E
 
     private final RotationTouchHelper mRotationTouchHelper;
     private final TaskStackChangeListener mPipListener;
-    // Cache for better performance since it doesn't change at runtime.
-    private final boolean mCanImeRenderGesturalNavButtons =
-            InputMethodService.canImeRenderGesturalNavButtons();
-
-    private final ArrayList<Runnable> mOnDestroyActions = new ArrayList<>();
 
     private @SystemUiStateFlags long mSystemUiStateFlags = QuickStepContract.SYSUI_STATE_AWAKE;
     private NavigationMode mMode = THREE_BUTTONS;
@@ -129,74 +150,73 @@ public class RecentsAnimationDeviceState implements DisplayInfoChangeListener, E
     private int mGestureBlockingTaskId = -1;
     private @NonNull Region mExclusionRegion = GestureExclusionManager.EMPTY_REGION;
     private boolean mExclusionListenerRegistered;
+    private final int mDisplayId;
 
-    public RecentsAnimationDeviceState(Context context) {
-        this(context, false, GestureExclusionManager.INSTANCE);
-    }
+    @Nullable
+    private Function<GestureState, AnimatedFloat> mSwipeUpProxyProvider = null;
 
-    public RecentsAnimationDeviceState(Context context, boolean isInstanceForTouches) {
-        this(context, isInstanceForTouches, GestureExclusionManager.INSTANCE);
-    }
-
-    @VisibleForTesting
-    RecentsAnimationDeviceState(Context context, GestureExclusionManager exclusionManager) {
-        this(context, false, exclusionManager);
-    }
-
-    /**
-     * @param isInstanceForTouches {@code true} if this is the persistent instance being used for
-     *                                   gesture touch handling
-     */
+    @Inject
     RecentsAnimationDeviceState(
-            Context context, boolean isInstanceForTouches,
-            GestureExclusionManager exclusionManager) {
+            @ApplicationContext Context context,
+            @DisplayId int displayId,
+            RotationTouchHelper rotationTouchHelper,
+            GestureExclusionManager exclusionManager,
+            DisplayController displayController,
+            ContextualSearchStateManager contextualSearchStateManager,
+            SettingsCache settingsCache,
+            PerDisplayCleanupTask lifeCycle) {
         mContext = context;
-        mDisplayController = DisplayController.INSTANCE.get(context);
+        mDisplayId = displayId;
+        mDisplayController = displayController;
         mExclusionManager = exclusionManager;
-        mContextualSearchStateManager = ContextualSearchStateManager.INSTANCE.get(context);
+        mContextualSearchStateManager = contextualSearchStateManager;
+        mRotationTouchHelper = rotationTouchHelper;
         mIsOneHandedModeSupported = SystemProperties.getBoolean(SUPPORT_ONE_HANDED_MODE, false);
-        mRotationTouchHelper = RotationTouchHelper.INSTANCE.get(context);
-        if (isInstanceForTouches) {
-            // rotationTouchHelper doesn't get initialized after being destroyed, so only destroy
-            // if primary TouchInteractionService instance needs to be destroyed.
-            mRotationTouchHelper.init();
-            runOnDestroy(mRotationTouchHelper::destroy);
-        }
 
         // Register for exclusion updates
-        runOnDestroy(() -> unregisterExclusionListener());
+        lifeCycle.addCloseable(this::unregisterExclusionListener);
 
         // Register for display changes changes
-        mDisplayController.addChangeListener(this);
-        onDisplayInfoChanged(context, mDisplayController.getInfo(), CHANGE_ALL);
-        runOnDestroy(() -> mDisplayController.removeChangeListener(this));
+        ListenableDiffAwareRef<LauncherDisplayInfo, Integer> listenable =
+                mDisplayController.getListenable(mDisplayId);
+        if (listenable != null) {
+            lifeCycle.addCloseable(
+                    listenable.forEachChange(MAIN_EXECUTOR, this::onDisplayInfoChanged));
+        }
+        LauncherDisplayInfo displayInfo = mDisplayController.getInfoForDisplay(mDisplayId);
+        if (displayInfo != null) {
+            onDisplayInfoChanged(displayInfo, CHANGE_ALL);
+        }
 
-        SettingsCache settingsCache = SettingsCache.INSTANCE.get(mContext);
+
         if (mIsOneHandedModeSupported) {
             Uri oneHandedUri = Settings.Secure.getUriFor(ONE_HANDED_ENABLED);
-            SettingsCache.OnChangeListener onChangeListener =
-                    enabled -> mIsOneHandedModeEnabled = enabled;
-            settingsCache.register(oneHandedUri, onChangeListener);
             mIsOneHandedModeEnabled = settingsCache.getValue(oneHandedUri);
-            runOnDestroy(() -> settingsCache.unregister(oneHandedUri, onChangeListener));
+            lifeCycle.addCloseable(settingsCache.getListenableRef(oneHandedUri).forEach(
+                    MAIN_EXECUTOR, (enabled) -> {
+                        mIsOneHandedModeEnabled = enabled;
+                        return null;
+                    }));
         } else {
             mIsOneHandedModeEnabled = false;
         }
 
         Uri swipeBottomNotificationUri =
                 Settings.Secure.getUriFor(ONE_HANDED_SWIPE_BOTTOM_TO_NOTIFICATION_ENABLED);
-        SettingsCache.OnChangeListener onChangeListener =
-                enabled -> mIsSwipeToNotificationEnabled = enabled;
-        settingsCache.register(swipeBottomNotificationUri, onChangeListener);
-        mIsSwipeToNotificationEnabled = settingsCache.getValue(swipeBottomNotificationUri);
-        runOnDestroy(() -> settingsCache.unregister(swipeBottomNotificationUri, onChangeListener));
-
+        lifeCycle.addCloseable(settingsCache.getListenableRef(swipeBottomNotificationUri).forEach(
+                MAIN_EXECUTOR, (enabled) -> {
+                    mIsSwipeToNotificationEnabled = enabled;
+                    return null;
+                }));
         Uri setupCompleteUri = Settings.Secure.getUriFor(Settings.Secure.USER_SETUP_COMPLETE);
-        mIsUserSetupComplete = settingsCache.getValue(setupCompleteUri, 0);
+        mIsUserSetupComplete = settingsCache.getValue(setupCompleteUri);
         if (!mIsUserSetupComplete) {
-            SettingsCache.OnChangeListener userSetupChangeListener = e -> mIsUserSetupComplete = e;
-            settingsCache.register(setupCompleteUri, userSetupChangeListener);
-            runOnDestroy(() -> settingsCache.unregister(setupCompleteUri, userSetupChangeListener));
+            lifeCycle.addCloseable(
+                    settingsCache.getListenableRef(setupCompleteUri).forEach(
+                            MAIN_EXECUTOR, (e) -> {
+                                mIsUserSetupComplete = e;
+                                return null;
+                            }));
         }
 
         try {
@@ -217,40 +237,32 @@ public class RecentsAnimationDeviceState implements DisplayInfoChangeListener, E
             }
         };
         TaskStackChangeListeners.getInstance().registerTaskStackListener(mPipListener);
-        runOnDestroy(() ->
+        lifeCycle.addCloseable(() ->
                 TaskStackChangeListeners.getInstance().unregisterTaskStackListener(mPipListener));
     }
 
-    private void runOnDestroy(Runnable action) {
-        mOnDestroyActions.add(action);
-    }
-
     /**
-     * Cleans up all the registered listeners and receivers.
-     */
-    public void destroy() {
-        for (Runnable r : mOnDestroyActions) {
-            r.run();
-        }
-    }
-
-    /**
-     * Adds a listener for the nav mode change, guaranteed to be called after the device state's
+     * Adds a listener for the change flag, guaranteed to be called after the device state's
      * mode has changed.
+     *
+     * @return {@link SafeCloseable} so that caller can remove the listener.
      */
-    public void addNavigationModeChangedCallback(Runnable callback) {
-        DisplayController.DisplayInfoChangeListener listener = (context, info, flags) -> {
-            if ((flags & CHANGE_NAVIGATION_MODE) != 0) {
+    @Nullable
+    public SafeCloseable addDisplayInfoChangeCallback(int changeFlag, Runnable callback) {
+        ListenableDiffAwareRef<LauncherDisplayInfo, Integer> listenable =
+                mDisplayController.getListenable();
+        if (listenable == null) {
+            return null;
+        }
+        return listenable.getChanges().forEach(MAIN_EXECUTOR, (flags) -> {
+            if ((flags & changeFlag) != 0) {
                 callback.run();
             }
-        };
-        mDisplayController.addChangeListener(listener);
-        callback.run();
-        runOnDestroy(() -> mDisplayController.removeChangeListener(listener));
+            return null;
+        });
     }
 
-    @Override
-    public void onDisplayInfoChanged(Context context, Info info, int flags) {
+    void onDisplayInfoChanged(LauncherDisplayInfo info, int flags) {
         if ((flags & (CHANGE_ROTATION | CHANGE_NAVIGATION_MODE)) != 0) {
             mMode = info.getNavigationMode();
             ActiveGestureLog.INSTANCE.setIsFullyGesturalNavMode(isFullyGesturalNavMode());
@@ -293,8 +305,26 @@ public class RecentsAnimationDeviceState implements DisplayInfoChangeListener, E
         mExclusionListenerRegistered = false;
     }
 
-    public void onOneHandedModeChanged(int newGesturalHeight) {
+    /**
+     * Touches within this number of pixels from the bottom of the screen can get intercepted to
+     * handle gesture navigation. Passing a value less than 0 will revert to a default value.
+     */
+    public void setGesturalHeight(int newGesturalHeight) {
         mRotationTouchHelper.setGesturalHeight(newGesturalHeight);
+    }
+
+    /** Sets a proxy to bypass swipe up behavior */
+    public void setSwipeUpProxy(Function<GestureState, AnimatedFloat> proxyProvider) {
+        mSwipeUpProxyProvider = proxyProvider;
+    }
+
+    /**
+     * Returns an AnimatedFloat which will receive all swipe up progress events instead of a
+     * standard gesture handling
+     */
+    public AnimatedFloat getSwipeUpProxy(GestureState state) {
+        Function<GestureState, AnimatedFloat> provider = mSwipeUpProxyProvider;
+        return provider == null ? null : provider.apply(state);
     }
 
     /**
@@ -330,13 +360,6 @@ public class RecentsAnimationDeviceState implements DisplayInfoChangeListener, E
     }
 
     /**
-     * @return the display id for the display that Launcher is running on.
-     */
-    public int getDisplayId() {
-        return DEFAULT_DISPLAY;
-    }
-
-    /**
      * @return whether the user has completed setup wizard
      */
     public boolean isUserSetupComplete() {
@@ -354,6 +377,9 @@ public class RecentsAnimationDeviceState implements DisplayInfoChangeListener, E
      * @return whether the given running task info matches the gesture-blocked task.
      */
     public boolean isGestureBlockedTask(CachedTaskInfo taskInfo) {
+        if (mGestureBlockingTaskId == INVALID_TASK_ID) {
+            return false;
+        }
         if (com.android.wm.shell.Flags.enableShellTopTaskTracking()) {
             return taskInfo != null && taskInfo.topGroupedTaskContainsTask(mGestureBlockingTaskId);
         } else {
@@ -362,18 +388,28 @@ public class RecentsAnimationDeviceState implements DisplayInfoChangeListener, E
     }
 
     /**
-     * Updates the system ui state flags from SystemUI.
+     * Updates the system ui state flags from SystemUI for a specific display.
+     *
+     * @param stateFlags the current {@link SystemUiStateFlags} for the display.
      */
-    public void setSystemUiFlags(@SystemUiStateFlags long stateFlags) {
+    public void setSysUIStateFlags(@SystemUiStateFlags long stateFlags) {
         mSystemUiStateFlags = stateFlags;
     }
 
     /**
-     * @return the system ui state flags.
+     * Clears the system ui state flags for a specific display. This is called when the display is
+     * destroyed.
+     *
      */
-    // TODO(141886704): See if we can remove this
+    public void clearSysUIStateFlags() {
+        mSystemUiStateFlags = QuickStepContract.SYSUI_STATE_AWAKE;
+    }
+
+    /**
+     * @return the system ui state flags for this display.
+     */
     @SystemUiStateFlags
-    public long getSystemUiStateFlags() {
+    public long getSysuiStateFlags() {
         return mSystemUiStateFlags;
     }
 
@@ -395,8 +431,8 @@ public class RecentsAnimationDeviceState implements DisplayInfoChangeListener, E
      * @return whether SystemUI is in a state where we can start a system gesture.
      */
     public boolean canStartSystemGesture() {
-        boolean canStartWithNavHidden = (mSystemUiStateFlags & SYSUI_STATE_NAV_BAR_HIDDEN) == 0
-                || (mSystemUiStateFlags & SYSUI_STATE_ALLOW_GESTURE_IGNORING_BAR_VISIBILITY) != 0
+        boolean canStartWithNavHidden = (getSysuiStateFlags() & SYSUI_STATE_NAV_BAR_HIDDEN) == 0
+                || (getSysuiStateFlags() & SYSUI_STATE_ALLOW_GESTURE_IGNORING_BAR_VISIBILITY) != 0
                 || mRotationTouchHelper.isTaskListFrozen();
         return canStartWithNavHidden && canStartAnyGesture();
     }
@@ -408,24 +444,27 @@ public class RecentsAnimationDeviceState implements DisplayInfoChangeListener, E
      */
     public boolean canStartTrackpadGesture() {
         boolean trackpadGesturesEnabled =
-                (mSystemUiStateFlags & SYSUI_STATE_TOUCHPAD_GESTURES_DISABLED) == 0;
+                (getSysuiStateFlags() & SYSUI_STATE_TOUCHPAD_GESTURES_DISABLED) == 0;
         return trackpadGesturesEnabled && canStartAnyGesture();
+    }
+
+    /**
+     * @return whether SystemUI is in a state that allows the overview command from being started.
+     */
+    public boolean canStartOverviewCommand() {
+        final long sysUiStateFlags = getSysuiStateFlags();
+        final boolean overviewEnabled = !isOverviewDisabled();
+        return overviewEnabled && (sysUiStateFlags & GESTURE_OR_KB_SHORTCUT_DISABLING_STATES) == 0;
     }
 
     /**
      * Common logic to determine if either trackpad or finger gesture can be started
      */
     private boolean canStartAnyGesture() {
-        boolean homeOrOverviewEnabled = (mSystemUiStateFlags & SYSUI_STATE_HOME_DISABLED) == 0
-                || (mSystemUiStateFlags & SYSUI_STATE_OVERVIEW_DISABLED) == 0;
-        long gestureDisablingStates = SYSUI_STATE_NOTIFICATION_PANEL_EXPANDED
-                        | SYSUI_STATE_STATUS_BAR_KEYGUARD_SHOWING
-                        | SYSUI_STATE_QUICK_SETTINGS_EXPANDED
-                        | SYSUI_STATE_MAGNIFICATION_OVERLAP
-                        | SYSUI_STATE_DEVICE_DREAMING
-                        | SYSUI_STATE_DISABLE_GESTURE_SPLIT_INVOCATION
-                        | SYSUI_STATE_DISABLE_GESTURE_PIP_ANIMATING;
-        return (gestureDisablingStates & mSystemUiStateFlags) == 0 && homeOrOverviewEnabled;
+        boolean homeOrOverviewEnabled = (getSysuiStateFlags() & SYSUI_STATE_HOME_DISABLED) == 0
+                || (getSysuiStateFlags() & SYSUI_STATE_OVERVIEW_DISABLED) == 0;
+        return (GESTURE_OR_KB_SHORTCUT_DISABLING_STATES & getSysuiStateFlags()) == 0
+                && homeOrOverviewEnabled;
     }
 
     /**
@@ -433,35 +472,42 @@ public class RecentsAnimationDeviceState implements DisplayInfoChangeListener, E
      *         (like camera or maps)
      */
     public boolean isKeyguardShowingOccluded() {
-        return (mSystemUiStateFlags & SYSUI_STATE_STATUS_BAR_KEYGUARD_SHOWING_OCCLUDED) != 0;
+        return (getSysuiStateFlags() & SYSUI_STATE_STATUS_BAR_KEYGUARD_SHOWING_OCCLUDED) != 0;
     }
 
     /**
      * @return whether screen pinning is enabled and active
      */
     public boolean isScreenPinningActive() {
-        return (mSystemUiStateFlags & SYSUI_STATE_SCREEN_PINNING) != 0;
+        return (getSysuiStateFlags() & SYSUI_STATE_SCREEN_PINNING) != 0;
     }
 
     /**
      * @return whether assistant gesture is constraint
      */
     public boolean isAssistantGestureIsConstrained() {
-        return (mSystemUiStateFlags & SYSUI_STATE_ASSIST_GESTURE_CONSTRAINED) != 0;
+        return (getSysuiStateFlags() & SYSUI_STATE_ASSIST_GESTURE_CONSTRAINED) != 0;
     }
 
     /**
      * @return whether the bubble stack is expanded
      */
     public boolean isBubblesExpanded() {
-        return (mSystemUiStateFlags & SYSUI_STATE_BUBBLES_EXPANDED) != 0;
+        return (getSysuiStateFlags() & SYSUI_STATE_BUBBLES_EXPANDED) != 0;
+    }
+
+    /**
+     * @return whether the notification panel is visible
+     */
+    public boolean isNotificationPanelVisible() {
+        return (getSysuiStateFlags() & SYSUI_STATE_NOTIFICATION_PANEL_VISIBLE) != 0;
     }
 
     /**
      * @return whether the global actions dialog is showing
      */
     public boolean isSystemUiDialogShowing() {
-        return (mSystemUiStateFlags & SYSUI_STATE_DIALOG_SHOWING) != 0;
+        return (getSysuiStateFlags() & SYSUI_STATE_DIALOG_SHOWING) != 0;
     }
 
     /**
@@ -475,35 +521,35 @@ public class RecentsAnimationDeviceState implements DisplayInfoChangeListener, E
      * @return whether the accessibility menu is available.
      */
     public boolean isAccessibilityMenuAvailable() {
-        return (mSystemUiStateFlags & SYSUI_STATE_A11Y_BUTTON_CLICKABLE) != 0;
+        return (getSysuiStateFlags() & SYSUI_STATE_A11Y_BUTTON_CLICKABLE) != 0;
     }
 
     /**
      * @return whether the accessibility menu shortcut is available.
      */
     public boolean isAccessibilityMenuShortcutAvailable() {
-        return (mSystemUiStateFlags & SYSUI_STATE_A11Y_BUTTON_LONG_CLICKABLE) != 0;
+        return (getSysuiStateFlags() & SYSUI_STATE_A11Y_BUTTON_LONG_CLICKABLE) != 0;
     }
 
     /**
      * @return whether home is disabled (either by SUW/SysUI/device policy)
      */
     public boolean isHomeDisabled() {
-        return (mSystemUiStateFlags & SYSUI_STATE_HOME_DISABLED) != 0;
+        return (getSysuiStateFlags() & SYSUI_STATE_HOME_DISABLED) != 0;
     }
 
     /**
      * @return whether overview is disabled (either by SUW/SysUI/device policy)
      */
     public boolean isOverviewDisabled() {
-        return (mSystemUiStateFlags & SYSUI_STATE_OVERVIEW_DISABLED) != 0;
+        return (getSysuiStateFlags() & SYSUI_STATE_OVERVIEW_DISABLED) != 0;
     }
 
     /**
      * @return whether one-handed mode is enabled and active
      */
     public boolean isOneHandedModeActive() {
-        return (mSystemUiStateFlags & SYSUI_STATE_ONE_HANDED_ACTIVE) != 0;
+        return (getSysuiStateFlags() & SYSUI_STATE_ONE_HANDED_ACTIVE) != 0;
     }
 
     /**
@@ -566,7 +612,7 @@ public class RecentsAnimationDeviceState implements DisplayInfoChangeListener, E
      */
     public boolean canTriggerAssistantAction(MotionEvent ev) {
         return mAssistantAvailable
-                && !QuickStepContract.isAssistantGestureDisabled(mSystemUiStateFlags)
+                && !QuickStepContract.isAssistantGestureDisabled(getSysuiStateFlags())
                 && mRotationTouchHelper.touchInAssistantRegion(ev)
                 && !isTrackpadScroll(ev)
                 && !isLockToAppActive();
@@ -584,9 +630,11 @@ public class RecentsAnimationDeviceState implements DisplayInfoChangeListener, E
         }
 
         if (mIsOneHandedModeEnabled) {
-            final Info displayInfo = mDisplayController.getInfo();
+            final LauncherDisplayInfo displayInfo =
+                    mDisplayController.getInfoForDisplay(mDisplayId);
             return (mRotationTouchHelper.touchInOneHandedModeRegion(ev)
-                    && (displayInfo.currentSize.x < displayInfo.currentSize.y));
+                    && (displayInfo != null
+                    && displayInfo.currentSize.x < displayInfo.currentSize.y));
         }
         return false;
     }
@@ -603,14 +651,9 @@ public class RecentsAnimationDeviceState implements DisplayInfoChangeListener, E
         return mPipIsActive;
     }
 
-    public RotationTouchHelper getRotationTouchHelper() {
-        return mRotationTouchHelper;
-    }
-
     /** Returns whether IME is rendering nav buttons, and IME is currently showing. */
     public boolean isImeRenderingNavButtons() {
-        return mCanImeRenderGesturalNavButtons && mMode == NO_BUTTON
-                && ((mSystemUiStateFlags & SYSUI_STATE_IME_SHOWING) != 0);
+        return mMode == NO_BUTTON && ((getSysuiStateFlags() & SYSUI_STATE_IME_VISIBLE) != 0);
     }
 
     /**
@@ -642,24 +685,36 @@ public class RecentsAnimationDeviceState implements DisplayInfoChangeListener, E
         return touchSlop * touchSlop;
     }
 
+    /** Returns a string representation of the system ui state flags for the default display. */
     public String getSystemUiStateString() {
-        return  QuickStepContract.getSystemUiStateString(mSystemUiStateFlags);
+        return  getSystemUiStateString(getSysuiStateFlags());
+    }
+
+    /** Returns a string representation of the system ui state flags. */
+    public String getSystemUiStateString(long flags) {
+        return  QuickStepContract.getSystemUiStateString(flags);
     }
 
     public void dump(PrintWriter pw) {
         pw.println("DeviceState:");
         pw.println("  canStartSystemGesture=" + canStartSystemGesture());
-        pw.println("  systemUiFlags=" + mSystemUiStateFlags);
+        pw.println("  systemUiFlagsForDefaultDisplay=" + getSysuiStateFlags());
         pw.println("  systemUiFlagsDesc=" + getSystemUiStateString());
         pw.println("  assistantAvailable=" + mAssistantAvailable);
         pw.println("  assistantDisabled="
-                + QuickStepContract.isAssistantGestureDisabled(mSystemUiStateFlags));
+                + QuickStepContract.isAssistantGestureDisabled(getSysuiStateFlags()));
         pw.println("  isOneHandedModeEnabled=" + mIsOneHandedModeEnabled);
         pw.println("  isSwipeToNotificationEnabled=" + mIsSwipeToNotificationEnabled);
         pw.println("  deferredGestureRegion=" + mDeferredGestureRegion.getBounds());
         pw.println("  exclusionRegion=" + mExclusionRegion.getBounds());
         pw.println("  pipIsActive=" + mPipIsActive);
         pw.println("  predictiveBackToHomeInProgress=" + mIsPredictiveBackToHomeInProgress);
+        pw.println("  RotationTouchHelper:");
         mRotationTouchHelper.dump(pw);
     }
+
+    public int getDisplayId() {
+        return mDisplayId;
+    }
+
 }

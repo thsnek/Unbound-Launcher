@@ -18,13 +18,13 @@ package com.android.launcher3.views;
 import static android.window.SplashScreen.SPLASH_SCREEN_STYLE_SOLID_COLOR;
 
 import static com.android.launcher3.BuildConfig.WIDGETS_ENABLED;
+import static com.android.launcher3.LauncherModel.useModelRepositoryBinding;
 import static com.android.launcher3.LauncherSettings.Animation.DEFAULT_NO_ICON;
 import static com.android.launcher3.Utilities.allowBGLaunch;
-import static com.android.launcher3.logging.StatsLogManager.LauncherEvent.LAUNCHER_ALLAPPS_KEYBOARD_CLOSED;
+import static com.android.launcher3.Utilities.shouldReduceWorkspaceBlurUsage;
 import static com.android.launcher3.logging.StatsLogManager.LauncherEvent.LAUNCHER_APP_LAUNCH_PENDING_INTENT;
 import static com.android.launcher3.logging.StatsLogManager.LauncherEvent.LAUNCHER_APP_LAUNCH_TAP;
 import static com.android.launcher3.util.Executors.MAIN_EXECUTOR;
-import static com.android.launcher3.util.Executors.UI_HELPER_EXECUTOR;
 
 import android.app.Activity;
 import android.app.ActivityOptions;
@@ -35,38 +35,41 @@ import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.pm.LauncherApps;
-import android.content.res.Configuration;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
-import android.os.IBinder;
 import android.os.Process;
 import android.os.UserHandle;
 import android.util.Log;
-import android.view.ContextThemeWrapper;
 import android.view.Display;
+import android.view.DragAndDropPermissions;
+import android.view.DragEvent;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.View.AccessibilityDelegate;
 import android.view.Window;
-import android.view.WindowInsets;
-import android.view.WindowInsetsController;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.view.WindowInsetsCompat;
+import androidx.lifecycle.DefaultLifecycleObserver;
+import androidx.lifecycle.LifecycleOwner;
+import androidx.savedstate.SavedStateRegistryOwner;
 
+import com.android.launcher3.BaseActivity;
 import com.android.launcher3.BubbleTextView;
+import com.android.launcher3.CellLayout;
 import com.android.launcher3.DeviceProfile;
 import com.android.launcher3.DeviceProfile.OnDeviceProfileChangeListener;
 import com.android.launcher3.DropTargetHandler;
+import com.android.launcher3.LauncherAppState;
 import com.android.launcher3.LauncherSettings;
 import com.android.launcher3.R;
+import com.android.launcher3.UndoDeleteController;
 import com.android.launcher3.Utilities;
 import com.android.launcher3.allapps.ActivityAllAppsContainerView;
 import com.android.launcher3.celllayout.CellPosMapper;
+import com.android.launcher3.dagger.ActivityContextComponent;
 import com.android.launcher3.dot.DotInfo;
 import com.android.launcher3.dragndrop.DragController;
 import com.android.launcher3.folder.FolderIcon;
@@ -74,43 +77,53 @@ import com.android.launcher3.logger.LauncherAtom;
 import com.android.launcher3.logging.InstanceId;
 import com.android.launcher3.logging.InstanceIdSequence;
 import com.android.launcher3.logging.StatsLogManager;
+import com.android.launcher3.model.IModelWriter;
 import com.android.launcher3.model.StringCache;
 import com.android.launcher3.model.data.ItemInfo;
 import com.android.launcher3.model.data.WorkspaceItemInfo;
-import com.android.launcher3.popup.PopupDataProvider;
+import com.android.launcher3.model.repository.StringCacheRepository;
+import com.android.launcher3.popup.SystemShortcut;
+import com.android.launcher3.statehandlers.BaseDepthController;
+import com.android.launcher3.touch.CustomActionsListener;
 import com.android.launcher3.util.ActivityOptionsWrapper;
+import com.android.launcher3.util.ApiWrapper;
 import com.android.launcher3.util.ApplicationInfoWrapper;
+import com.android.launcher3.util.LauncherBindableItemsContainer;
+import com.android.launcher3.util.LooperExecutor;
+import com.android.launcher3.util.PackageUserKey;
+import com.android.launcher3.util.PendingRequestArgs;
 import com.android.launcher3.util.Preconditions;
 import com.android.launcher3.util.RunnableList;
+import com.android.launcher3.util.SafeCloseable;
 import com.android.launcher3.util.SplitConfigurationOptions;
 import com.android.launcher3.util.SystemUiController;
 import com.android.launcher3.util.ViewCache;
+import com.android.launcher3.util.WeakCleanupSet;
+import com.android.launcher3.util.WindowBlurState;
+import com.android.launcher3.widget.LauncherWidgetHolder;
 import com.android.launcher3.widget.picker.model.WidgetPickerDataProvider;
 
 import java.util.List;
+import java.util.stream.Stream;
 
 /**
  * An interface to be used along with a context for various activities in Launcher. This allows a
  * generic class to depend on Context subclass instead of an Activity.
  */
-public interface ActivityContext {
+public interface ActivityContext extends SavedStateRegistryOwner {
 
     String TAG = "ActivityContext";
+
+    /** Returns the dagger graph for this UI context */
+    ActivityContextComponent getActivityComponent();
+
+    default LooperExecutor getUiExecutor() {
+        return MAIN_EXECUTOR;
+    }
 
     default boolean finishAutoCancelActionMode() {
         return false;
     }
-
-    default DotInfo getDotInfoForItem(ItemInfo info) {
-        return null;
-    }
-
-    /**
-     * For items with tree hierarchy, notifies the activity to invalidate the parent when a root
-     * is invalidated
-     * @param info info associated with a root node.
-     */
-    default void invalidateParent(ItemInfo info) { }
 
     default AccessibilityDelegate getAccessibilityDelegate() {
         return null;
@@ -173,6 +186,11 @@ public interface ActivityContext {
         return false;
     }
 
+    /** Returns the RootView */
+    default View getRootView() {
+        return getDragLayer();
+    }
+
     /**
      * The root view to support drag-and-drop and popup support.
      */
@@ -196,10 +214,46 @@ public interface ActivityContext {
     }
 
     /**
+     * Returns the primary content of this context
+     */
+    @NonNull
+    default LauncherBindableItemsContainer getContent() {
+        return op -> null;
+    }
+
+    /**
      * The all apps container, if it exists in this context.
      */
     default ActivityAllAppsContainerView<?> getAppsView() {
         return null;
+    }
+
+    default BaseDepthController getDepthController() {
+        return null;
+    }
+
+    /**
+     * Returns a stream of system shortcuts supported for the given item info.
+     *
+     * @param itemInfo The item info for which to retrieve supported shortcuts.
+     * @return A stream of system shortcuts.
+     */
+    default Stream<SystemShortcut.Factory> getSupportedShortcuts(ItemInfo itemInfo) {
+        return null;
+    }
+
+    /**
+     * Refreshes and binds widgets for a specific package and user.
+     *
+     * @param packageUser if null, refreshes all widgets and shortcuts, otherwise only
+     * refreshes the widgets and shortcuts associated with the given package/user
+     */
+    default void refreshAndBindWidgetsForPackageUser(@Nullable PackageUserKey packageUser) {}
+
+    /** @return {@code true} if all apps background blur is enabled */
+    default boolean isAllAppsBackgroundBlurEnabled() {
+        return !shouldReduceWorkspaceBlurUsage(asContext()) && WindowBlurState.getInstance(
+                asContext()).getValue();
     }
 
     DeviceProfile getDeviceProfile();
@@ -207,7 +261,7 @@ public interface ActivityContext {
     /** Registered {@link OnDeviceProfileChangeListener} instances. */
     List<OnDeviceProfileChangeListener> getOnDeviceProfileChangeListeners();
 
-    /** Notifies listeners of a {@link DeviceProfile} change. */
+    /** Notifies listeners of a {@link #getDeviceProfile} change. */
     default void dispatchDeviceProfileChanged() {
         DeviceProfile deviceProfile = getDeviceProfile();
         List<OnDeviceProfileChangeListener> listeners = getOnDeviceProfileChangeListeners();
@@ -216,24 +270,29 @@ public interface ActivityContext {
         }
     }
 
-    /** Register listener for {@link DeviceProfile} changes. */
+    /** Register listener for {@link #getDeviceProfile} changes. */
     default void addOnDeviceProfileChangeListener(OnDeviceProfileChangeListener listener) {
         getOnDeviceProfileChangeListeners().add(listener);
     }
 
-    /** Unregister listener for {@link DeviceProfile} changes. */
+    /** Unregister listener for {@link #getDeviceProfile} changes. */
     default void removeOnDeviceProfileChangeListener(OnDeviceProfileChangeListener listener) {
         getOnDeviceProfileChangeListeners().remove(listener);
     }
 
-    default ViewCache getViewCache() {
-        return new ViewCache();
-    }
+    ViewCache getViewCache();
 
     /**
      * Controller for supporting item drag-and-drop
      */
-    default <T extends DragController> T getDragController() {
+    default DragController getDragController() {
+        return null;
+    }
+
+    /**
+     * Gets the CellLayout of the specified container at the specified screen
+     */
+    default CellLayout getCellLayout(int container, int screenId) {
         return null;
     }
 
@@ -272,11 +331,6 @@ public interface ActivityContext {
      */
     default void applyOverwritesToLogItem(LauncherAtom.ItemInfo.Builder itemInfoBuilder) { }
 
-    /** Returns {@code true} if items are currently being bound within this context. */
-    default boolean isBindingItems() {
-        return false;
-    }
-
     default View.OnClickListener getItemOnClickListener() {
         return v -> {
             // No op.
@@ -288,9 +342,13 @@ public interface ActivityContext {
         return v -> false;
     }
 
-    @Nullable
-    default PopupDataProvider getPopupDataProvider() {
+    /** Custom actions listener used for All Apps items. */
+    default CustomActionsListener getAllAppsItemCustomActionsListener() {
         return null;
+    }
+
+    default DotInfo getDotInfoForItem(ItemInfo info) {
+        return getActivityComponent().getPopupDataProvider().getDotInfoForItem(info);
     }
 
     /**
@@ -301,8 +359,38 @@ public interface ActivityContext {
         return null;
     }
 
+    /**
+     * Sets a field to hold {@link PendingRequestArgs} which holds extra information needed to
+     * handle a result from an external call.
+     *
+     * @param args is {@link PendingRequestArgs} which has information regarding a pending
+     *             request made by launcher.
+     */
+    default void setWaitingForResult(PendingRequestArgs args) {}
+
+    /**
+     * @return the {@link LauncherWidgetHolder} wrapper which allows AppWidgetHost to run in
+     * the background. This tracks updates to widgets like removals and provider changes.
+     */
+    @Nullable
+    default LauncherWidgetHolder getAppWidgetHolder() {
+        return null;
+    }
+
+    /**
+     * Starts the configuration activity for the widget.
+     * @param activity The activity in which to start the configuration page.
+     * @param widgetId The ID of the widget.
+     * @param requestCode The request code.
+     */
+    default void startConfigActivity(@NonNull BaseActivity activity, int widgetId,
+            int requestCode) {}
+
     @Nullable
     default StringCache getStringCache() {
+        if (useModelRepositoryBinding()) {
+            return StringCacheRepository.getStringCache(asContext()).getValue();
+        }
         return null;
     }
 
@@ -310,70 +398,7 @@ public interface ActivityContext {
      * Hides the keyboard if it is visible
      */
     default void hideKeyboard() {
-        View root = getDragLayer();
-        if (root == null) {
-            return;
-        }
-        Preconditions.assertUIThread();
-        // Hide keyboard with WindowInsetsController if could. In case hideSoftInputFromWindow may
-        // get ignored by input connection being finished when the screen is off.
-        //
-        // In addition, inside IMF, the keyboards are closed asynchronously that launcher no longer
-        // need to post to the message queue.
-        final WindowInsetsController wic = root.getWindowInsetsController();
-        WindowInsets insets = root.getRootWindowInsets();
-        boolean isImeShown = insets != null && insets.isVisible(WindowInsets.Type.ime());
-        if (wic != null) {
-            // Only hide the keyboard if it is actually showing.
-            if (isImeShown) {
-                // this method cannot be called cross threads
-                wic.hide(WindowInsets.Type.ime());
-                getStatsLogManager().logger().log(LAUNCHER_ALLAPPS_KEYBOARD_CLOSED);
-            }
-
-            // If the WindowInsetsController is not null, we end here regardless of whether we hid
-            // the keyboard or not.
-            return;
-        }
-
-        InputMethodManager imm = root.getContext().getSystemService(InputMethodManager.class);
-        IBinder token = root.getWindowToken();
-        if (imm != null && token != null) {
-            UI_HELPER_EXECUTOR.execute(() -> {
-                if (imm.hideSoftInputFromWindow(token, 0)) {
-                    // log keyboard close event only when keyboard is actually closed
-                    MAIN_EXECUTOR.execute(() ->
-                            getStatsLogManager().logger().log(LAUNCHER_ALLAPPS_KEYBOARD_CLOSED));
-                }
-            });
-        }
-    }
-
-    /**
-     * Returns if the connected keyboard is a hardware keyboard.
-     */
-    default boolean isHardwareKeyboard() {
-        return Configuration.KEYBOARD_QWERTY
-                == ((Context) this).getResources().getConfiguration().keyboard;
-    }
-
-    /**
-     * Returns if the software keyboard (including input toolbar) is hidden. Hardware
-     * keyboards do not display on screen by default.
-     */
-    default boolean isSoftwareKeyboardHidden() {
-        if (isHardwareKeyboard()) {
-            return true;
-        } else {
-            View dragLayer = getDragLayer();
-            WindowInsets insets = dragLayer.getRootWindowInsets();
-            if (insets == null) {
-                return false;
-            }
-            WindowInsetsCompat insetsCompat =
-                    WindowInsetsCompat.toWindowInsetsCompat(insets, dragLayer);
-            return !insetsCompat.isVisible(WindowInsetsCompat.Type.ime());
-        }
+        getActivityComponent().getKeyboardStateManager().hideKeyboard();
     }
 
     /**
@@ -415,9 +440,10 @@ public interface ActivityContext {
      */
     default RunnableList startActivitySafely(
             View v, Intent intent, @Nullable ItemInfo item) {
-        Preconditions.assertUIThread();
+        Preconditions.assertThreadOnExecutor(getUiExecutor());
         Context context = (Context) this;
-        if (isAppBlockedForSafeMode() && !new ApplicationInfoWrapper(context, intent).isSystem()) {
+        if (LauncherAppState.getInstance(context).isSafeModeEnabled()
+                && !new ApplicationInfoWrapper(context, intent).isSystem()) {
             Toast.makeText(context, R.string.safemode_shortcut_error, Toast.LENGTH_SHORT).show();
             return null;
         }
@@ -439,7 +465,7 @@ public interface ActivityContext {
             intent.setSourceBounds(Utilities.getViewBounds(v));
         }
         try {
-            if (isShortcut) {
+            if (isShortcut && intent.getPackage() != null) {
                 String id = ((WorkspaceItemInfo) item).getDeepShortcutId();
                 String packageName = intent.getPackage();
                 ((Context) this).getSystemService(LauncherApps.class).startShortcut(
@@ -463,11 +489,6 @@ public interface ActivityContext {
         return null;
     }
 
-    /** Returns {@code true} if an app launch is blocked due to safe mode. */
-    default boolean isAppBlockedForSafeMode() {
-        return false;
-    }
-
     /**
      * Creates and logs a new app launch event.
      */
@@ -483,6 +504,7 @@ public interface ActivityContext {
      * @param v View initiating a launch.
      * @param item Item associated with the view.
      */
+    @NonNull
     default ActivityOptionsWrapper getActivityLaunchOptions(View v, @Nullable ItemInfo item) {
         int left = 0, top = 0;
         int width = v.getMeasuredWidth(), height = v.getMeasuredHeight();
@@ -519,8 +541,26 @@ public interface ActivityContext {
 
     default CellPosMapper getCellPosMapper() {
         DeviceProfile dp = getDeviceProfile();
-        return new CellPosMapper(dp.isVerticalBarLayout(), dp.numShownHotseatIcons);
+        return new CellPosMapper(dp.isVerticalBarLayout(),
+                dp.getHotseatProfile().getNumShownIcons());
     }
+
+    /** Returns a writer for updating model properties */
+    default IModelWriter getModelWriter() {
+        return LauncherAppState.getInstance(asContext()).getModel().getWriter(
+                false, this, null);
+    }
+
+    /**
+     * Returns the controller for managing undo delete operations.
+     */
+    @NonNull
+    default UndoDeleteController getUndoDeleteController() {
+        return getActivityComponent().getUndoDeleteController();
+    }
+
+    /** Set to manage objects that can be cleaned up along with the context */
+    WeakCleanupSet getOwnerCleanupSet();
 
     /** Whether bubbles are enabled. */
     default boolean isBubbleBarEnabled() {
@@ -530,6 +570,31 @@ public interface ActivityContext {
     /** Whether the bubble bar has bubbles. */
     default boolean hasBubbles() {
         return false;
+    }
+
+    /** Returns the current ActivityContext as context */
+    default Context asContext() {
+        return (Context) this;
+    }
+
+    /** Closes the closeable when this context is destroyed */
+    default void closeOnDestroy(SafeCloseable closeable) {
+        getUiExecutor().execute(() -> getLifecycle().addObserver(new DefaultLifecycleObserver() {
+            @Override
+            public void onDestroy(@NonNull LifecycleOwner owner) {
+                closeable.close();
+            }
+        }));
+    }
+
+    /** Returns permissions obtained from the specified drag event. */
+    default @Nullable DragAndDropPermissions requestDragAndDropPermissions(DragEvent event) {
+        final ApiWrapper api = ApiWrapper.INSTANCE.get(asContext());
+        final DragAndDropPermissions permissions = api.requestDragAndDropPermissions(event);
+        if (permissions != null) {
+            closeOnDestroy(permissions::release);
+        }
+        return permissions;
     }
 
     /**
@@ -551,21 +616,10 @@ public interface ActivityContext {
     static <T extends Context & ActivityContext> T lookupContextNoThrow(Context context) {
         if (context instanceof ActivityContext) {
             return (T) context;
-        } else if (context instanceof ActivityContextDelegate acd) {
-            return (T) acd.mDelegate;
-        } else if (context instanceof ContextWrapper) {
-            return lookupContextNoThrow(((ContextWrapper) context).getBaseContext());
+        } else if (context instanceof ContextWrapper cw) {
+            return lookupContextNoThrow(cw.getBaseContext());
         } else {
             return null;
-        }
-    }
-
-    class ActivityContextDelegate extends ContextThemeWrapper {
-        public final ActivityContext mDelegate;
-
-        public ActivityContextDelegate(Context base, int themeResId, ActivityContext delegate) {
-            super(base, themeResId);
-            mDelegate = delegate;
         }
     }
 }

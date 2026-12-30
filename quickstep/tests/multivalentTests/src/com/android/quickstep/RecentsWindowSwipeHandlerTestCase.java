@@ -17,15 +17,13 @@
 package com.android.quickstep;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 import androidx.test.filters.SmallTest;
 
 import com.android.launcher3.util.LauncherMultivalentJUnit;
-import com.android.quickstep.fallback.FallbackRecentsView;
+import com.android.quickstep.fallback.FallbackWindowRecentsView;
 import com.android.quickstep.fallback.RecentsState;
-import com.android.quickstep.fallback.window.RecentsWindowManager;
-import com.android.quickstep.fallback.window.RecentsWindowSwipeHandler;
-import com.android.quickstep.views.RecentsViewContainer;
+import com.android.quickstep.window.RecentsWindowManager;
+import com.android.quickstep.window.RecentsWindowSwipeHandler;
 
 import org.junit.runner.RunWith;
 import org.mockito.Mock;
@@ -35,43 +33,57 @@ import org.mockito.Mock;
 public class RecentsWindowSwipeHandlerTestCase extends AbsSwipeUpHandlerTestCase<
         RecentsState,
         RecentsWindowManager,
-        FallbackRecentsView<RecentsWindowManager>,
+        FallbackWindowRecentsView,
         RecentsWindowSwipeHandler,
         FallbackWindowInterface> {
 
+    @Mock private FallbackWindowRecentsView mRecentsView;
     @Mock private RecentsWindowManager mRecentsWindowManager;
-    @Mock private FallbackRecentsView<RecentsWindowManager> mRecentsView;
 
     @NonNull
     @Override
-    protected RecentsWindowSwipeHandler createSwipeHandler(long touchTimeMs,
-            boolean continuingLastGesture) {
+    protected RecentsWindowSwipeHandler createSwipeHandlerInternal(boolean continuingLastGesture) {
         return new RecentsWindowSwipeHandler(
                 mContext,
-                mRecentsAnimationDeviceState,
                 mTaskAnimationManager,
+                mDeviceState,
+                mRotationTouchHelper,
+                mRecentsWindowManager,
                 mGestureState,
-                touchTimeMs,
                 continuingLastGesture,
                 mInputConsumerController,
-                mRecentsWindowManager);
+                mMSDLPlayerWrapper,
+                mContext.getDisplayId()
+        );
     }
 
-    @Nullable
+    @NonNull
     @Override
-    protected RecentsWindowManager getRecentsWindowManager() {
+    protected RecentsWindowManager getRecentsContainer() {
         return mRecentsWindowManager;
     }
 
     @NonNull
     @Override
-    protected RecentsViewContainer getRecentsContainer() {
-        return mRecentsWindowManager;
-    }
-
-    @NonNull
-    @Override
-    protected FallbackRecentsView<RecentsWindowManager> getRecentsView() {
+    protected FallbackWindowRecentsView getRecentsView() {
         return mRecentsView;
+    }
+
+    @NonNull
+    @Override
+    protected RecentsState getBaseState() {
+        return RecentsState.HIDDEN;
+    }
+
+    @NonNull
+    @Override
+    protected RecentsState[] getAllStates() {
+        return RecentsState.values();
+    }
+
+    @NonNull
+    @Override
+    protected RecentsState getOverviewState() {
+        return RecentsState.DEFAULT;
     }
 }

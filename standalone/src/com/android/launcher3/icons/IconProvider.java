@@ -15,20 +15,13 @@
  */
 
 package com.android.launcher3.icons;
-import com.android.launcher3.R;
 
-import static android.content.Intent.ACTION_DATE_CHANGED;
-import static android.content.Intent.ACTION_TIMEZONE_CHANGED;
-import static android.content.Intent.ACTION_TIME_CHANGED;
 import static android.content.res.Resources.ID_NULL;
 import static android.graphics.drawable.AdaptiveIconDrawable.getExtraInsetFraction;
 
 import android.annotation.TargetApi;
-import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
-import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.ComponentInfo;
 import android.content.pm.PackageItemInfo;
@@ -41,11 +34,6 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.InsetDrawable;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.PatternMatcher;
-import android.os.Process;
-import android.os.UserHandle;
-import android.os.UserManager;
 import android.text.TextUtils;
 import android.util.Log;
 
@@ -53,7 +41,9 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.os.BuildCompat;
 
-import com.android.launcher3.util.SafeCloseable;
+import com.android.launcher3.R;
+import com.android.launcher3.icons.cache.CachingLogic;
+import com.android.launcher3.util.ComponentKey;
 
 import java.util.Calendar;
 import java.util.Objects;
@@ -63,24 +53,18 @@ import java.util.Objects;
  */
 public class IconProvider {
 
-    private final String ACTION_OVERLAY_CHANGED = "android.intent.action.OVERLAY_CHANGED";
-    static final int CONFIG_ICON_MASK_RES_ID = Resources.getSystem().getIdentifier(
-            "config_icon_mask", "string", "android");
-
     private static final String TAG = "IconProvider";
     private static final boolean DEBUG = false;
     public static final boolean ATLEAST_T = BuildCompat.isAtLeastT();
 
     private static final String ICON_METADATA_KEY_PREFIX = ".dynamic_icons";
 
-    private static final String SYSTEM_STATE_SEPARATOR = " ";
-
     protected final Context mContext;
     private final ComponentName mCalendar;
     private final ComponentName mClock;
 
     @NonNull
-    private String mSystemState = "";
+    protected PersistedItemState mSystemState = new PersistedItemState();
 
     public IconProvider(Context context) {
         mContext = context;
@@ -95,25 +79,24 @@ public class IconProvider {
      *
      * @see #updateSystemState()
      */
-    public String getStateForApp(@Nullable ApplicationInfo appInfo) {
+    public PersistedItemState getStateForApp(@Nullable ApplicationInfo appInfo) {
         if (appInfo == null) {
             return mSystemState;
         }
 
         if (mCalendar != null && mCalendar.getPackageName().equals(appInfo.packageName)) {
-            return mSystemState + SYSTEM_STATE_SEPARATOR + getDay() + SYSTEM_STATE_SEPARATOR
-                    + getApplicationInfoHash(appInfo);
+            return getApplicationInfoHash(appInfo).withAdditionalValues(Integer.toString(getDay()));
         } else {
-            return mSystemState + SYSTEM_STATE_SEPARATOR + getApplicationInfoHash(appInfo);
+            return getApplicationInfoHash(appInfo);
         }
     }
 
     /**
      * Returns a hash to uniquely identify a particular version of appInfo
      */
-    protected String getApplicationInfoHash(@NonNull ApplicationInfo appInfo) {
+    protected PersistedItemState getApplicationInfoHash(@NonNull ApplicationInfo appInfo) {
         // The hashString in source dir changes with every install
-        return appInfo.sourceDir;
+        return mSystemState.withAdditionalValues(appInfo.sourceDir);
     }
 
     /**
@@ -155,7 +138,7 @@ public class IconProvider {
             icon = ClockDrawableWrapper.forPackage(mContext, mClock.getPackageName(), iconDpi);
         }
         if (icon == null) {
-            icon = loadPackageIcon(info, appInfo, iconDpi);
+            icon = loadPackageIconWithFallback(info, appInfo, iconDpi);
             if (ATLEAST_T && icon instanceof AdaptiveIconDrawable && td != null) {
                 AdaptiveIconDrawable aid = (AdaptiveIconDrawable) icon;
                 if  (aid.getMonochrome() == null) {
@@ -171,31 +154,40 @@ public class IconProvider {
         return null;
     }
 
-    private Drawable loadPackageIcon(PackageItemInfo info, ApplicationInfo appInfo, int density) {
+    private Drawable loadPackageIconWithFallback(
+            PackageItemInfo info, ApplicationInfo appInfo, int density) {
         Drawable icon = null;
         if (BuildCompat.isAtLeastV() && info.isArchived) {
             // Icons for archived apps com from system service, let the default impl handle that
             icon = info.loadIcon(mContext.getPackageManager());
         }
         if (icon == null && density != 0 && (info.icon != 0 || appInfo.icon != 0)) {
-            try {
-                final Resources resources = mContext.getPackageManager()
-                        .getResourcesForApplication(appInfo);
-                // Try to load the package item icon first
-                if (info.icon != 0) {
-                    try {
-                        icon = resources.getDrawableForDensity(info.icon, density);
-                    } catch (Resources.NotFoundException exc) { }
-                }
-                if (icon == null && appInfo.icon != 0) {
-                    // Load the fallback app icon
-                    try {
-                        icon = resources.getDrawableForDensity(appInfo.icon, density);
-                    } catch (Resources.NotFoundException exc) { }
-                }
-            } catch (NameNotFoundException | Resources.NotFoundException exc) { }
+            icon = loadPackageIcon(info, appInfo, density);
         }
         return icon != null ? icon : getFullResDefaultActivityIcon(density);
+    }
+
+    @Nullable
+    protected Drawable loadPackageIcon(
+            @NonNull PackageItemInfo info, @NonNull ApplicationInfo appInfo, int density) {
+        try {
+            final Resources resources = mContext.getPackageManager()
+                    .getResourcesForApplication(appInfo);
+            // Try to load the package item icon first
+            if (info != appInfo && info.icon != 0) {
+                try {
+                    Drawable icon = resources.getDrawableForDensity(info.icon, density);
+                    if (icon != null) return icon;
+                } catch (Resources.NotFoundException exc) { }
+            }
+            if (appInfo.icon != 0) {
+                // Load the fallback app icon
+                try {
+                    return resources.getDrawableForDensity(appInfo.icon, density);
+                } catch (Resources.NotFoundException exc) { }
+            }
+        } catch (NameNotFoundException | Resources.NotFoundException exc) { }
+        return null;
     }
 
     @TargetApi(Build.VERSION_CODES.TIRAMISU)
@@ -275,8 +267,9 @@ public class IconProvider {
      * and system-version.
      */
     public void updateSystemState() {
-        mSystemState = mContext.getResources().getConfiguration().getLocales().toLanguageTags()
-                + "," + Build.VERSION.SDK_INT;
+        mSystemState = mSystemState.withLocaleAndSdk(
+                mContext.getResources().getConfiguration().getLocales().toLanguageTags(),
+                Build.VERSION.SDK_INT);
     }
 
     /**
@@ -292,19 +285,10 @@ public class IconProvider {
     }
 
     /**
-     * Returns a string representation of the current system icon state
+     * Notifies the provider when an icon is loaded from cache
      */
-    public String getSystemIconState() {
-        return (CONFIG_ICON_MASK_RES_ID == ID_NULL
-                ? "" : mContext.getResources().getString(CONFIG_ICON_MASK_RES_ID));
-    }
-
-    /**
-     * Registers a callback to listen for various system dependent icon changes.
-     */
-    public SafeCloseable registerIconChangeListener(IconChangeListener listener, Handler handler) {
-        return new IconChangeReceiver(listener, handler);
-    }
+    public void notifyIconLoaded(
+            @NonNull BitmapInfo icon, @NonNull ComponentKey key, @NonNull CachingLogic<?> logic) { }
 
     public static class ThemeData {
 
@@ -326,88 +310,5 @@ public class IconProvider {
             Drawable fg = new InsetDrawable(d, inset);
             return fg;
         }
-    }
-
-    private class IconChangeReceiver extends BroadcastReceiver implements SafeCloseable {
-
-        private final IconChangeListener mCallback;
-        private String mIconState;
-
-        IconChangeReceiver(IconChangeListener callback, Handler handler) {
-            mCallback = callback;
-            mIconState = getSystemIconState();
-
-
-            IntentFilter packageFilter = new IntentFilter(ACTION_OVERLAY_CHANGED);
-            packageFilter.addDataScheme("package");
-            packageFilter.addDataSchemeSpecificPart("android", PatternMatcher.PATTERN_LITERAL);
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                mContext.registerReceiver(this, packageFilter, null, handler, Context.RECEIVER_EXPORTED);
-            } else {
-                mContext.registerReceiver(this, packageFilter, null, handler);
-            }
-
-            if (mCalendar != null || mClock != null) {
-                final IntentFilter filter = new IntentFilter(ACTION_TIMEZONE_CHANGED);
-                if (mCalendar != null) {
-                    filter.addAction(Intent.ACTION_TIME_CHANGED);
-                    filter.addAction(ACTION_DATE_CHANGED);
-                }
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                    mContext.registerReceiver(this, filter, null, handler, Context.RECEIVER_EXPORTED);
-                } else {
-                    mContext.registerReceiver(this, filter, null, handler);
-                }
-            }
-        }
-
-        @Override
-        public void onReceive(Context context, Intent intent) {
-            switch (intent.getAction()) {
-                case ACTION_TIMEZONE_CHANGED:
-                    if (mClock != null) {
-                        mCallback.onAppIconChanged(mClock.getPackageName(), Process.myUserHandle());
-                    }
-                    // follow through
-                case ACTION_DATE_CHANGED:
-                case ACTION_TIME_CHANGED:
-                    if (mCalendar != null) {
-                        for (UserHandle user
-                                : context.getSystemService(UserManager.class).getUserProfiles()) {
-                            mCallback.onAppIconChanged(mCalendar.getPackageName(), user);
-                        }
-                    }
-                    break;
-                case ACTION_OVERLAY_CHANGED: {
-                    String newState = getSystemIconState();
-                    if (!mIconState.equals(newState)) {
-                        mIconState = newState;
-                        mCallback.onSystemIconStateChanged(mIconState);
-                    }
-                    break;
-                }
-            }
-        }
-
-        @Override
-        public void close() {
-            mContext.unregisterReceiver(this);
-        }
-    }
-
-    /**
-     * Listener for receiving icon changes
-     */
-    public interface IconChangeListener {
-
-        /**
-         * Called when the icon for a particular app changes
-         */
-        void onAppIconChanged(String packageName, UserHandle user);
-
-        /**
-         * Called when the global icon state changed, which can typically affect all icons
-         */
-        void onSystemIconStateChanged(String iconState);
     }
 }

@@ -19,8 +19,11 @@ import static android.os.Process.myUserHandle;
 
 import static androidx.test.platform.app.InstrumentationRegistry.getInstrumentation;
 
+import static com.android.launcher3.LauncherSettings.Favorites.ITEM_TYPE_FILE_SYSTEM_FILE;
+import static com.android.launcher3.LauncherSettings.Favorites.ITEM_TYPE_FILE_SYSTEM_FOLDER;
 import static com.android.launcher3.icons.IconCache.EXTRA_SHORTCUT_BADGE_OVERRIDE_PACKAGE;
 import static com.android.launcher3.icons.IconCacheUpdateHandlerTestKt.waitForUpdateHandlerToFinish;
+import static com.android.launcher3.icons.cache.CacheLookupFlag.DEFAULT_LOOKUP_FLAG;
 import static com.android.launcher3.model.data.AppInfo.makeLaunchIntent;
 import static com.android.launcher3.util.Executors.MODEL_EXECUTOR;
 import static com.android.launcher3.util.LauncherModelHelper.TEST_ACTIVITY;
@@ -47,6 +50,7 @@ import android.content.pm.ShortcutInfo.Builder;
 import android.graphics.Bitmap;
 import android.graphics.Bitmap.Config;
 import android.graphics.drawable.Icon;
+import android.net.Uri;
 import android.os.PersistableBundle;
 import android.os.UserHandle;
 import android.text.TextUtils;
@@ -55,7 +59,10 @@ import androidx.annotation.Nullable;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.filters.SmallTest;
 
-import com.android.launcher3.InvariantDeviceProfile;
+import com.android.launcher3.LauncherAppState;
+import com.android.launcher3.R;
+import com.android.launcher3.homescreenfiles.HomeScreenFilesUtils;
+import com.android.launcher3.icons.cache.BaseIconCache;
 import com.android.launcher3.icons.cache.CachingLogic;
 import com.android.launcher3.icons.cache.IconCacheUpdateHandler;
 import com.android.launcher3.icons.cache.LauncherActivityCachingLogic;
@@ -68,11 +75,14 @@ import com.android.launcher3.shortcuts.ShortcutKey;
 import com.android.launcher3.util.ApplicationInfoWrapper;
 import com.android.launcher3.util.ComponentKey;
 import com.android.launcher3.util.PackageUserKey;
+import com.android.launcher3.util.SandboxApplication;
+import com.android.launcher3.util.TestUtil;
 
 import com.google.common.truth.Truth;
 
 import org.junit.After;
 import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
@@ -84,20 +94,19 @@ import java.util.Set;
 @RunWith(AndroidJUnit4.class)
 public class IconCacheTest {
 
-    private Context mContext;
+    @Rule
+    public SandboxApplication mContext = new SandboxApplication();
+
     private IconCache mIconCache;
 
     private ComponentName mMyComponent;
 
     @Before
     public void setup() {
-        mContext = getInstrumentation().getTargetContext();
         mMyComponent = new ComponentName(mContext, SettingsActivity.class);
 
         // In memory icon cache
-        mIconCache = new IconCache(mContext,
-                InvariantDeviceProfile.INSTANCE.get(mContext), null,
-                new LauncherIconProvider(mContext));
+        mIconCache = LauncherAppState.getInstance(mContext).getIconCache();
     }
 
     @After
@@ -164,7 +173,7 @@ public class IconCacheTest {
         WorkspaceItemInfo info = new WorkspaceItemInfo();
         info.intent = makeLaunchIntent(cn);
         runOnExecutorSync(MODEL_EXECUTOR,
-                () -> mIconCache.getTitleAndIcon(info, lai, false));
+                () -> mIconCache.getTitleAndIcon(info, lai, DEFAULT_LOOKUP_FLAG));
         assertNotNull(info.bitmap);
         assertFalse(info.bitmap.isLowRes());
 
@@ -188,7 +197,8 @@ public class IconCacheTest {
         ShortcutKey cacheKey = ShortcutKey.fromInfo(si.getShortcutInfo());
 
         WorkspaceItemInfo info = new WorkspaceItemInfo();
-        runOnExecutorSync(MODEL_EXECUTOR, () -> mIconCache.getShortcutIcon(info, si));
+        runOnExecutorSync(MODEL_EXECUTOR,
+                () -> mIconCache.getShortcutIcon(info, si, DEFAULT_LOOKUP_FLAG));
         assertNotNull(info.bitmap);
         assertFalse(info.bitmap.isLowRes());
 
@@ -276,6 +286,74 @@ public class IconCacheTest {
         assertTrue(mIconCache.isItemInDb(new ComponentKey(cn2, user)));
     }
 
+    @Test
+    public void theme_icon_not_returned_if_not_requested() {
+        ComponentName cn = new ComponentName(TEST_PACKAGE, TEST_ACTIVITY);
+        UserHandle user = myUserHandle();
+        LauncherActivityInfo lai = mContext.getSystemService(LauncherApps.class)
+                .resolveActivity(makeLaunchIntent(cn), user);
+        assertNotNull(lai);
+        executeIconUpdate(lai, LauncherActivityCachingLogic.INSTANCE);
+
+        AppInfo info = new AppInfo(mContext, lai, user);
+        TestUtil.runOnExecutorSync(MODEL_EXECUTOR, () -> {
+            mIconCache.clearMemoryCache();
+            mIconCache.getTitleAndIcon(info, DEFAULT_LOOKUP_FLAG, () -> lai);
+        });
+        assertFalse(info.bitmap.getMatchingLookupFlag().hasThemeIcon());
+    }
+
+    @Test
+    public void theme_icon_returned_if_requested() {
+        ComponentName cn = new ComponentName(TEST_PACKAGE, TEST_ACTIVITY);
+        UserHandle user = myUserHandle();
+        LauncherActivityInfo lai = mContext.getSystemService(LauncherApps.class)
+                .resolveActivity(makeLaunchIntent(cn), user);
+        assertNotNull(lai);
+        executeIconUpdate(lai, LauncherActivityCachingLogic.INSTANCE);
+
+        AppInfo info = new AppInfo(mContext, lai, user);
+        TestUtil.runOnExecutorSync(MODEL_EXECUTOR, () -> {
+            mIconCache.clearMemoryCache();
+            mIconCache.getTitleAndIcon(info, DEFAULT_LOOKUP_FLAG.withThemeIcon(), () -> lai);
+        });
+        assertTrue(info.bitmap.getMatchingLookupFlag().hasThemeIcon());
+    }
+
+    @Test
+    public void fileSystemFileItemIconCachedInMemory() {
+        testFileSystemItemIconCachedInMemory("abc.pdf", ITEM_TYPE_FILE_SYSTEM_FILE);
+    }
+
+    @Test
+    public void fileSystemFolderItemIconCachedInMemory() {
+        testFileSystemItemIconCachedInMemory("folder_abc", ITEM_TYPE_FILE_SYSTEM_FOLDER);
+    }
+
+    private void testFileSystemItemIconCachedInMemory(String title, int itemType) {
+        String uri = "content://media/external_primary/file/1";
+        ComponentKey cacheKey = new ComponentKey(
+                new ComponentName("com.android.launcher3.homescreenfiles", uri), myUserHandle());
+
+        WorkspaceItemInfo info = new WorkspaceItemInfo();
+        info.title = title;
+        info.itemType = itemType;
+        info.intent = HomeScreenFilesUtils.Companion.buildLaunchIntent(Uri.parse(uri));
+        runOnExecutorSync(MODEL_EXECUTOR,
+                () -> mIconCache.getTitleAndIcon(info, DEFAULT_LOOKUP_FLAG));
+
+        runOnExecutorSync(MODEL_EXECUTOR, () -> {
+            BaseIconCache.CacheEntry entry = mIconCache.getInMemoryEntryLocked(cacheKey);
+            assertNotNull(entry);
+            assertEquals(title, entry.title.toString());
+            assertEquals(title, entry.contentDescription.toString());
+            assertNotNull(info.contentDescription);
+            assertEquals((itemType == ITEM_TYPE_FILE_SYSTEM_FOLDER) ? mContext.getString(
+                            R.string.files_folder_name, title) : title,
+                    info.contentDescription.toString());
+        });
+    }
+
     /**
      * Executes the icon update for the provided entry and returns the updated packages
      */
@@ -296,7 +374,7 @@ public class IconCacheTest {
 
     private CacheableShortcutInfo mockShortcutInfo(long updateTime) {
         ShortcutInfo info = new ShortcutInfo.Builder(
-                        getInstrumentation().getContext(), "test-shortcut")
+                getInstrumentation().getContext(), "test-shortcut")
                 .setIntent(new Intent(Intent.ACTION_VIEW))
                 .setShortLabel("Test")
                 .setIcon(Icon.createWithBitmap(Bitmap.createBitmap(200, 200, Config.ARGB_8888)))
@@ -321,6 +399,7 @@ public class IconCacheTest {
             builder.setExtras(extras);
         }
         ShortcutInfo info = builder.build();
-        return MODEL_EXECUTOR.submit(() -> mIconCache.getShortcutInfoBadgeItem(info)).get();
+        return MODEL_EXECUTOR.submit(
+                () -> mIconCache.getShortcutInfoBadgeItem(info, DEFAULT_LOOKUP_FLAG)).get();
     }
 }

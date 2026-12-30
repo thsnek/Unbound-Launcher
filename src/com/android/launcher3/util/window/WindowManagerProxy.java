@@ -27,7 +27,6 @@ import static com.android.launcher3.testing.shared.ResourceUtils.NAV_BAR_INTERAC
 import static com.android.launcher3.testing.shared.ResourceUtils.STATUS_BAR_HEIGHT;
 import static com.android.launcher3.testing.shared.ResourceUtils.STATUS_BAR_HEIGHT_LANDSCAPE;
 import static com.android.launcher3.testing.shared.ResourceUtils.STATUS_BAR_HEIGHT_PORTRAIT;
-import static com.android.launcher3.util.MainThreadInitializedObject.forOverride;
 import static com.android.launcher3.util.RotationUtils.deltaRotation;
 import static com.android.launcher3.util.RotationUtils.rotateRect;
 import static com.android.launcher3.util.RotationUtils.rotateSize;
@@ -52,37 +51,36 @@ import androidx.annotation.NonNull;
 import androidx.annotation.VisibleForTesting;
 
 import com.android.launcher3.R;
+import com.android.launcher3.dagger.LauncherAppSingleton;
+import com.android.launcher3.dagger.LauncherBaseAppComponent;
+import com.android.launcher3.display.DisplayController;
+import com.android.launcher3.display.LauncherDisplayInfo;
 import com.android.launcher3.testing.shared.ResourceUtils;
-import com.android.launcher3.util.MainThreadInitializedObject;
+import com.android.launcher3.util.DaggerSingletonObject;
 import com.android.launcher3.util.NavigationMode;
-import com.android.launcher3.util.ResourceBasedOverride;
-import com.android.launcher3.util.SafeCloseable;
+import com.android.launcher3.util.SettingsCache;
 import com.android.launcher3.util.WindowBounds;
 
 import java.util.ArrayList;
 import java.util.List;
 
+import javax.inject.Inject;
+
 /**
  * Utility class for mocking some window manager behaviours
  */
-public class WindowManagerProxy implements ResourceBasedOverride, SafeCloseable {
+@LauncherAppSingleton
+public class WindowManagerProxy {
 
     private static final String TAG = "WindowManagerProxy";
     public static final int MIN_TABLET_WIDTH = 600;
 
-    public static final MainThreadInitializedObject<WindowManagerProxy> INSTANCE =
-            forOverride(WindowManagerProxy.class, R.string.window_manager_proxy_class);
+    public static final DaggerSingletonObject<WindowManagerProxy> INSTANCE =
+            new DaggerSingletonObject<>(LauncherBaseAppComponent::getWmProxy);
 
     protected final boolean mTaskbarDrawnInProcess;
 
-    /**
-     * Creates a new instance of proxy, applying any overrides
-     */
-    public static WindowManagerProxy newInstance(Context context) {
-        return Overrides.getObject(WindowManagerProxy.class, context,
-                R.string.window_manager_proxy_class);
-    }
-
+    @Inject
     public WindowManagerProxy() {
         this(false);
     }
@@ -112,24 +110,26 @@ public class WindowManagerProxy implements ResourceBasedOverride, SafeCloseable 
     }
 
     /**
-     * Returns if we are in desktop mode or not.
+     * Returns if the display is in desktop-first mode.
      */
-    public boolean isInDesktopMode() {
+    public boolean isDisplayDesktopFirst(Context displayInfoContext) {
         return false;
     }
 
     /**
-     * Returns if the pinned taskbar should be shown when home is visible.
+     * Returns whether the display is a freeform display for which taskbar should be pinned
+     * and showing desktop tasks.
      */
-    public boolean showLockedTaskbarOnHome(Context displayInfoContext) {
+    public boolean showDesktopTaskbarForFreeformDisplay(Context displayInfoContext) {
         return false;
     }
 
     /**
-     * Returns if the home is visible.
+     * Returns whether the context's display is landscape by default.
      */
-    public boolean isHomeVisible(Context context) {
-        return false;
+    private boolean isDefaultLandscape(Context context) {
+        CachedDisplayInfo info = getDisplayInfo(context).normalize(this);
+        return info.size.x > info.size.y;
     }
 
     /**
@@ -139,15 +139,29 @@ public class WindowManagerProxy implements ResourceBasedOverride, SafeCloseable 
         WindowMetrics windowMetrics = displayInfoContext.getSystemService(WindowManager.class)
                 .getMaximumWindowMetrics();
         Rect insets = new Rect();
-        normalizeWindowInsets(displayInfoContext, windowMetrics.getWindowInsets(), insets);
-        return new WindowBounds(windowMetrics.getBounds(), insets, info.rotation);
+        // NOTE: Unable to use `normalizeWindowInsets(Context, WidnowInsets, Rect)` because
+        // uses DisplayController instance to determine whether taskbar is shown on home, and this
+        // method gets called while initializing DisaplayController.
+        normalizeWindowInsets(displayInfoContext,
+                showDesktopTaskbarForFreeformDisplay(displayInfoContext),
+                windowMetrics.getWindowInsets(), insets);
+        return new WindowBounds(windowMetrics.getBounds(), insets, info.rotation,
+                (int) (windowMetrics.getDensity() * 160));
     }
 
     /**
      * Returns an updated insets, accounting for various Launcher UI specific overrides like taskbar
      */
-    public WindowInsets normalizeWindowInsets(Context context, WindowInsets oldInsets,
+    public WindowInsets normalizeWindowInsets(Context context,
+            WindowInsets oldInsets,
             Rect outInsets) {
+        LauncherDisplayInfo info = DisplayController.getInfo(context);
+        return normalizeWindowInsets(context, info.getShowDesktopTaskbarForFreeformDisplay(),
+                oldInsets, outInsets);
+    }
+
+    WindowInsets normalizeWindowInsets(Context context, boolean taskbarShownOnHome,
+            WindowInsets oldInsets, Rect outInsets) {
         if (!mTaskbarDrawnInProcess) {
             outInsets.set(oldInsets.getSystemWindowInsetLeft(), oldInsets.getSystemWindowInsetTop(),
                     oldInsets.getSystemWindowInsetRight(), oldInsets.getSystemWindowInsetBottom());
@@ -156,6 +170,7 @@ public class WindowManagerProxy implements ResourceBasedOverride, SafeCloseable 
 
         WindowInsets.Builder insetsBuilder = new WindowInsets.Builder(oldInsets);
         Insets navInsets = oldInsets.getInsets(WindowInsets.Type.navigationBars());
+        Insets cutoutInsets = oldInsets.getInsets(WindowInsets.Type.displayCutout());
 
         Resources systemRes = context.getResources();
         Configuration config = systemRes.getConfiguration();
@@ -163,17 +178,20 @@ public class WindowManagerProxy implements ResourceBasedOverride, SafeCloseable 
         boolean isLargeScreen = config.smallestScreenWidthDp > MIN_TABLET_WIDTH;
         boolean isGesture = isGestureNav(context);
         boolean isPortrait = config.screenHeightDp > config.screenWidthDp;
+        boolean isDefaultLandscape = isDefaultLandscape(context);
+
+        int navBarHeight = getDimenByName(systemRes,
+                isPortrait ? NAVBAR_HEIGHT : NAVBAR_HEIGHT_LANDSCAPE);
 
         int bottomNav = isLargeScreen
-                ? 0
-                : (isPortrait
-                        ? getDimenByName(systemRes, NAVBAR_HEIGHT)
-                        : (isGesture
-                                ? getDimenByName(systemRes, NAVBAR_HEIGHT_LANDSCAPE)
-                                : 0));
+                ? isTaskbarEnabled(context) ? 0 : getDimenByName(systemRes, NAVBAR_HEIGHT)
+                : ((isPortrait != isDefaultLandscape || isGesture
+                        ? navBarHeight
+                        : 0)
+                + cutoutInsets.bottom);
         int leftNav = navInsets.left;
         int rightNav = navInsets.right;
-        if (!isLargeScreen && !isGesture && !isPortrait) {
+        if (!isLargeScreen && !isGesture && isPortrait == isDefaultLandscape) {
             // In 3-button landscape/seascape, Launcher should always have nav insets regardless if
             // it's initiated from fullscreen apps.
             int navBarWidth = getDimenByName(systemRes, NAVBAR_LANDSCAPE_LEFT_RIGHT_SIZE);
@@ -199,7 +217,7 @@ public class WindowManagerProxy implements ResourceBasedOverride, SafeCloseable 
 
         // Override the tappable insets to be 0 on the bottom for gesture nav (otherwise taskbar
         // would count towards it). This is used for the bottom protection in All Apps for example.
-        if (isGesture) {
+        if (isGesture && !taskbarShownOnHome) {
             Insets oldTappableInsets = oldInsets.getInsets(WindowInsets.Type.tappableElement());
             Insets newTappableInsets = Insets.of(oldTappableInsets.left, oldTappableInsets.top,
                     oldTappableInsets.right, 0);
@@ -296,7 +314,7 @@ public class WindowManagerProxy implements ResourceBasedOverride, SafeCloseable 
      */
     protected List<WindowBounds> estimateWindowBounds(Context context,
             final CachedDisplayInfo displayInfo) {
-        int densityDpi = context.getResources().getConfiguration().densityDpi;
+        int densityDpi = displayInfo.densityDpi;
         final int rotation = displayInfo.rotation;
 
         int minSize = Math.min(displayInfo.size.x, displayInfo.size.y);
@@ -321,15 +339,16 @@ public class WindowManagerProxy implements ResourceBasedOverride, SafeCloseable 
                 STATUS_BAR_HEIGHT_LANDSCAPE, STATUS_BAR_HEIGHT);
 
         int navBarHeightPortrait, navBarHeightLandscape, navbarWidthLandscape;
+        int tabletNavBarHeight = mTaskbarDrawnInProcess
+                ? (isTaskbarEnabled(context) ? 0 : getDimenByName(systemRes, NAVBAR_HEIGHT))
+                : context.getResources().getDimensionPixelSize(R.dimen.taskbar_size);
 
         navBarHeightPortrait = isTablet
-                ? (mTaskbarDrawnInProcess
-                        ? 0 : context.getResources().getDimensionPixelSize(R.dimen.taskbar_size))
+                ? tabletNavBarHeight
                 : getDimenByName(systemRes, NAVBAR_HEIGHT);
 
         navBarHeightLandscape = isTablet
-                ? (mTaskbarDrawnInProcess
-                        ? 0 : context.getResources().getDimensionPixelSize(R.dimen.taskbar_size))
+                ? tabletNavBarHeight
                 : (isTabletOrGesture
                         ? getDimenByName(systemRes, NAVBAR_HEIGHT_LANDSCAPE) : 0);
         navbarWidthLandscape = isTabletOrGesture
@@ -349,6 +368,12 @@ public class WindowManagerProxy implements ResourceBasedOverride, SafeCloseable 
                 navBarHeight = navBarHeightPortrait;
                 navbarWidth = 0;
                 statusBarHeight = statusBarHeightPortrait;
+            } else if (!isTabletOrGesture
+                    && (i == Surface.ROTATION_0 || i == Surface.ROTATION_180)) {
+                // Naturally landscape phone displays keep the 3-button navigation bar at the bottom
+                navBarHeight = navBarHeightPortrait;
+                navbarWidth = 0;
+                statusBarHeight = statusBarHeightLandscape;
             } else {
                 navBarHeight = navBarHeightLandscape;
                 navbarWidth = navbarWidthLandscape;
@@ -374,7 +399,7 @@ public class WindowManagerProxy implements ResourceBasedOverride, SafeCloseable 
             } else {
                 insets.right = Math.max(insets.right, navbarWidth);
             }
-            result.add(new WindowBounds(bounds, insets, i));
+            result.add(new WindowBounds(bounds, insets, i, densityDpi));
         }
         return result;
     }
@@ -399,6 +424,10 @@ public class WindowManagerProxy implements ResourceBasedOverride, SafeCloseable 
                 context.getResources(), INVALID_RESOURCE_HANDLE) == 2;
     }
 
+    protected boolean isTaskbarEnabled(Context context) {
+        return false;
+    }
+
     /**
      * Returns a CachedDisplayInfo initialized for the current display
      */
@@ -415,6 +444,7 @@ public class WindowManagerProxy implements ResourceBasedOverride, SafeCloseable 
     protected CachedDisplayInfo getDisplayInfo(WindowMetrics windowMetrics, int rotation) {
         Point size = new Point(windowMetrics.getBounds().right, windowMetrics.getBounds().bottom);
         return new CachedDisplayInfo(size, rotation,
+                (int) (windowMetrics.getDensity() * 160),
                 windowMetrics.getWindowInsets().getDisplayCutout());
     }
 
@@ -444,7 +474,7 @@ public class WindowManagerProxy implements ResourceBasedOverride, SafeCloseable 
      * Returns the display associated with the context, or DEFAULT_DISPLAY if the context isn't
      * associated with a display.
      */
-    protected Display getDisplay(Context displayInfoContext) {
+    public Display getDisplay(Context displayInfoContext) {
         try {
             return displayInfoContext.getDisplay();
         } catch (UnsupportedOperationException e) {
@@ -452,6 +482,22 @@ public class WindowManagerProxy implements ResourceBasedOverride, SafeCloseable 
         }
         return displayInfoContext.getSystemService(DisplayManager.class).getDisplay(
                 DEFAULT_DISPLAY);
+    }
+
+    private int getDisplayId(Context displayInfoContext) {
+        try {
+            return displayInfoContext.getDisplay().getDisplayId();
+        } catch (UnsupportedOperationException e) {
+            return DEFAULT_DISPLAY;
+        }
+    }
+
+    /**
+     * Returns true if the display associated with the context is an external display, as opposed
+     * to the default display or a non-display context.
+     */
+    public boolean isExternalDisplay(Context displayInfoContext) {
+        return getDisplayId(displayInfoContext) != DEFAULT_DISPLAY;
     }
 
     /**
@@ -465,11 +511,18 @@ public class WindowManagerProxy implements ResourceBasedOverride, SafeCloseable 
     }
 
     /**
-     * Returns the current navigation mode from resource.
+     * Returns the current navigation mode from resource if the context is for the default or a non-
+     * display context. Otherwise, return NavigationMode.THREE_BUTTONS.
      */
-    public NavigationMode getNavigationMode(Context context) {
+    public NavigationMode getNavigationMode(Context displayInfoContext) {
+        // Always assume 3-button nav for external displays
+        int displayId = getDisplayId(displayInfoContext);
+        if (displayId != DEFAULT_DISPLAY) {
+            return NavigationMode.THREE_BUTTONS;
+        }
+        // Otherwise get from Resource
         int modeInt = ResourceUtils.getIntegerByName(NAV_BAR_INTERACTION_MODE_RES_NAME,
-                context.getResources(), INVALID_RESOURCE_HANDLE);
+                displayInfoContext.getResources(), INVALID_RESOURCE_HANDLE);
 
         if (modeInt == INVALID_RESOURCE_HANDLE) {
             Log.e(TAG, "Failed to get system resource ID. Incompatible framework version?");
@@ -482,9 +535,6 @@ public class WindowManagerProxy implements ResourceBasedOverride, SafeCloseable 
         }
         return NavigationMode.NO_BUTTON;
     }
-
-    @Override
-    public void close() { }
 
     /**
      * @see DisplayCutout#getSafeInsets
