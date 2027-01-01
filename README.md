@@ -2,18 +2,19 @@
 
 Unbound brings Trebuchet, the LineageOS home screen, to phones running Android 12 or newer. You can install it like any other app, without rooting your phone or replacing Android.
 
-## Choose an edition
+## Editions
 
-If you like Trebuchet the way it looks and works on LineageOS, start with **Core**. Choose **Unbound** if you want to change details like the font under your icons, the shape of your dock, or what happens when you double-tap the home screen.
+**Core** keeps Trebuchet’s original settings. **Unbound** adds more control over how your home screen looks and responds to gestures.
 
-| | Unbound | Unbound Core |
-| --- | --- | --- |
-| Based on | Trebuchet from LineageOS 24.0 | Trebuchet from LineageOS 22.2 |
-| Home settings | Material 3 Expressive with live previews | Original Trebuchet settings |
-| Customization | Icon packs, custom fonts, extra gestures, and controls for the dock, folders, and app drawer | Standard Trebuchet options, including app suggestions, layout locking, and Hidden & Protected apps |
-| Download | [Unbound APK release](https://github.com/thsnek/Unbound-Launcher/releases/latest) | [Core APK release](https://github.com/thsnek/Unbound-Launcher/releases/tag/core-v0.1.1) |
+| Feature | Unbound | Unbound Core |
+| :--- | :--- | :--- |
+| **Trebuchet base** | LineageOS 24.0 | LineageOS 22.2 |
+| **Settings** | Material 3 Expressive | Original Trebuchet |
+| **Fonts** | Google Fonts, TTF, OTF | System font |
+| **Gestures** | Assign your own actions | Trebuchet defaults |
+| **Download** | [Unbound](https://github.com/thsnek/Unbound-Launcher/releases/latest) | [Unbound Core](https://github.com/thsnek/Unbound-Launcher/releases/tag/core-v0.1.1) |
 
-You can install both editions on the same phone and switch between them in Android’s **Default apps** settings. Each edition updates separately.
+You can install both editions side by side. Each updates separately.
 
 ## Installation
 
