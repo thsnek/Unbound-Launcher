@@ -42,15 +42,11 @@ There are no ads, no analytics, and no account to sign up for.
 
 <p align="center">
   <img src="assets/screenshots/home.jpg" width="48%" alt="Home screen">
-  <img src="assets/screenshots/home-themed.jpg" width="48%" alt="Home screen with themed icons">
-</p>
-
-<p align="center">
   <img src="assets/screenshots/settings.jpg" width="48%" alt="Home settings">
-  <img src="assets/screenshots/fonts.jpg" width="48%" alt="Font picker">
 </p>
 
 <p align="center">
+  <img src="assets/screenshots/fonts.jpg" width="48%" alt="Font picker">
   <img src="assets/screenshots/gestures.jpg" width="48%" alt="Gesture settings">
 </p>
 
