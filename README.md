@@ -41,14 +41,17 @@ There are no ads, no analytics, and no account to sign up for.
 ## Screenshots
 
 <p align="center">
-  <img src="assets/screenshots/home.jpg" width="31%" alt="Home screen">
-  <img src="assets/screenshots/home-themed.jpg" width="31%" alt="Home screen with themed icons">
-  <img src="assets/screenshots/settings.jpg" width="31%" alt="Home settings">
+  <img src="assets/screenshots/home.jpg" width="48%" alt="Home screen">
+  <img src="assets/screenshots/home-themed.jpg" width="48%" alt="Home screen with themed icons">
 </p>
 
 <p align="center">
-  <img src="assets/screenshots/fonts.jpg" width="31%" alt="Font picker">
-  <img src="assets/screenshots/gestures.jpg" width="31%" alt="Gesture settings">
+  <img src="assets/screenshots/settings.jpg" width="48%" alt="Home settings">
+  <img src="assets/screenshots/fonts.jpg" width="48%" alt="Font picker">
+</p>
+
+<p align="center">
+  <img src="assets/screenshots/gestures.jpg" width="48%" alt="Gesture settings">
 </p>
 
 ## Features
@@ -105,20 +108,45 @@ There are no ads, no analytics, and no account to sign up for.
 
 Unbound comes in two editions. **Unbound** is the full version. **Unbound Core** keeps Trebuchet close to stock.
 
-|  | **Unbound** | **Unbound Core** |
-| :--- | :---: | :---: |
-| LineageOS base | 24.0 | 22.2 |
-| Material 3 Expressive settings | ✓ | — |
-| Live setting previews | ✓ | — |
-| Custom fonts | ✓ | — |
-| Icon packs | ✓ | — |
-| Extra gestures | ✓ | — |
-| Dock, drawer, and folder styling | ✓ | — |
-| Backup and presets | ✓ | — |
-| Hidden & Protected apps | — | ✓ |
-| Original LineageOS settings | — | ✓ |
-| Package | `app.unbound.launcher` | `app.unbound.core` |
-| Download | [**Latest release**](https://github.com/thsnek/Unbound-Launcher/releases/latest) | [**Core 0.1.1**](https://github.com/thsnek/Unbound-Launcher/releases/tag/core-v0.1.1) |
+<p align="center">
+  <img src="assets/unbound-icon.svg" width="88" alt="Unbound logo">
+</p>
+
+<h3 align="center">Unbound</h3>
+
+<p align="center">
+  <strong>The full version, and the one most people should install.</strong>
+</p>
+
+- **Base:** Trebuchet from LineageOS 24.0
+- **Settings:** Material 3 Expressive, with live previews
+- **Customization:** custom fonts, icon packs, extra gestures, dock, drawer, and folder styling
+- **Extras:** backup, shareable presets, and the LineageOS 24 widget picker
+- **Package:** `app.unbound.launcher`
+
+<p align="center">
+  <a href="https://github.com/thsnek/Unbound-Launcher/releases/latest"><img src="assets/get-unbound.svg" width="64%" alt="Download Unbound"></a>
+</p>
+
+<p align="center">
+  <img src="assets/unbound-core-icon.svg" width="88" alt="Unbound Core logo">
+</p>
+
+<h3 align="center">Unbound Core</h3>
+
+<p align="center">
+  <strong>Trebuchet kept close to stock, running outside LineageOS.</strong>
+</p>
+
+- **Base:** Trebuchet from LineageOS 22.2
+- **Settings:** the original LineageOS settings
+- **Customization:** stock Trebuchet options, without the extra settings
+- **Extras:** app suggestions, layout locking, and Hidden & Protected apps
+- **Package:** `app.unbound.core`
+
+<p align="center">
+  <a href="https://github.com/thsnek/Unbound-Launcher/releases/tag/core-v0.1.1"><img src="assets/get-core.svg" width="64%" alt="Download Unbound Core"></a>
+</p>
 
 The two editions use different package names and update separately, so both can be installed on the same phone.
 
