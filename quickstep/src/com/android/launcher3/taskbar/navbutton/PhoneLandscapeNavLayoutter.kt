@@ -25,31 +25,40 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Space
 import com.android.launcher3.R
+import com.android.launcher3.Utilities
 import com.android.launcher3.taskbar.TaskbarActivityContext
-import com.android.launcher3.taskbar.TaskbarManager.NAV_BAR_INVERSE
-import com.android.launcher3.util.SettingsCache
 
 open class PhoneLandscapeNavLayoutter(
     resources: Resources,
-    navBarContainer: LinearLayout,
+    navButtonContainer: LinearLayout,
     endContextualContainer: ViewGroup,
     startContextualContainer: ViewGroup,
     imeSwitcher: ImageView?,
     a11yButton: ImageView?,
-    space: Space?
+    moreOptionsButton: ImageView?,
+    space: Space?,
+    backButton: ImageView?,
+    homeButton: ImageView?,
+    recentsButton: ImageView?,
 ) :
     AbstractNavButtonLayoutter(
         resources,
-        navBarContainer,
+        navButtonContainer,
         endContextualContainer,
         startContextualContainer,
         imeSwitcher,
         a11yButton,
-        space
+        moreOptionsButton,
+        space,
+        backButton,
+        homeButton,
+        recentsButton,
     ) {
 
+    override val orientation = LinearLayout.VERTICAL
+
     override fun layoutButtons(context: TaskbarActivityContext, isA11yButtonPersistent: Boolean) {
-        val totalHeight = context.deviceProfile.heightPx
+        val totalHeight = context.deviceProfile.deviceProperties.heightPx
         val homeButtonHeight =
             resources.getDimensionPixelSize(R.dimen.taskbar_phone_home_button_size)
         val roundedCornerContentMargin =
@@ -74,9 +83,6 @@ open class PhoneLandscapeNavLayoutter(
         }
 
         // Ensure order of buttons is correct
-        navButtonContainer.removeAllViews()
-        navButtonContainer.orientation = LinearLayout.VERTICAL
-
         addThreeButtons()
 
         navButtonContainer.layoutParams = navContainerParams
@@ -112,17 +118,12 @@ open class PhoneLandscapeNavLayoutter(
         repositionContextualButtons(contextualButtonHeight.toInt())
     }
 
-    open fun addThreeButtons() {
-        // Swap recents and back button
-        if (SettingsCache.INSTANCE.get(homeButton!!.context).getValue(NAV_BAR_INVERSE, 0)) {
-            navButtonContainer.addView(backButton)
-            navButtonContainer.addView(homeButton)
-            navButtonContainer.addView(recentsButton)
-        } else {
-            navButtonContainer.addView(recentsButton)
-            navButtonContainer.addView(homeButton)
-            navButtonContainer.addView(backButton)
-        }
+    override fun shouldFlipButtonOrder(): Boolean {
+        // setting & config both flip the order, so xor operator makes them cancel each other out.
+        val settingOrConfiguration = isFlipEnabledBySetting() xor Utilities.isRtl(resources)
+
+        // Landscape default button order is reversed.
+        return !settingOrConfiguration
     }
 
     open fun repositionContextualButtons(buttonSize: Int) {
@@ -137,14 +138,14 @@ open class PhoneLandscapeNavLayoutter(
             buttonSize,
             roundedCornerContentMargin + contentPadding,
             0,
-            Gravity.TOP
+            Gravity.TOP,
         )
         repositionContextualContainer(
             endContextualContainer,
             buttonSize,
             0,
             roundedCornerContentMargin + contentPadding,
-            Gravity.BOTTOM
+            Gravity.BOTTOM,
         )
 
         if (imeSwitcher != null) {
@@ -163,7 +164,7 @@ open class PhoneLandscapeNavLayoutter(
         buttonSize: Int,
         barAxisMarginTop: Int,
         barAxisMarginBottom: Int,
-        gravity: Int
+        gravity: Int,
     ) {
         val contextualContainerParams = FrameLayout.LayoutParams(MATCH_PARENT, buttonSize)
         contextualContainerParams.apply {

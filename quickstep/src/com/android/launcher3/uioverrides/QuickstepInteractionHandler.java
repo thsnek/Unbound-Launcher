@@ -34,8 +34,11 @@ import com.android.launcher3.model.data.ItemInfo;
 import com.android.launcher3.util.ActivityOptionsWrapper;
 import com.android.launcher3.widget.LauncherAppWidgetHostView;
 
+import java.util.function.Consumer;
+
 /** Provides a Quickstep specific animation when launching an activity from an app widget. */
-class QuickstepInteractionHandler implements RemoteViews.InteractionHandler {
+class QuickstepInteractionHandler implements RemoteViews.InteractionHandler,
+        Consumer<LauncherAppWidgetHostView> {
 
     private static final String TAG = "QuickstepInteractionHandler";
 
@@ -43,6 +46,11 @@ class QuickstepInteractionHandler implements RemoteViews.InteractionHandler {
 
     QuickstepInteractionHandler(QuickstepLauncher launcher) {
         mLauncher = launcher;
+    }
+
+    @Override
+    public void accept(LauncherAppWidgetHostView host) {
+        host.setInteractionHandler(this);
     }
 
     @SuppressWarnings("NewApi")
@@ -104,7 +112,7 @@ class QuickstepInteractionHandler implements RemoteViews.InteractionHandler {
     private LauncherAppWidgetHostView findHostViewAncestor(View v) {
         while (v != null) {
             if (v instanceof LauncherAppWidgetHostView) return (LauncherAppWidgetHostView) v;
-            v = (View) v.getParent();
+            v = (v.getParent() instanceof View parentView) ? parentView : null;
         }
         return null;
     }

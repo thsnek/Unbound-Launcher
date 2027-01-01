@@ -15,6 +15,15 @@
  */
 package com.android.launcher3.taskbar;
 
+import static android.window.DesktopModeFlags.ENABLE_TASKBAR_OVERFLOW;
+
+import static com.android.launcher3.Flags.enableKqsForceTakeRunningTaskThumbnail;
+import static com.android.launcher3.desktop.DesktopStateProvider.getDesktopState;
+import static com.android.launcher3.taskbar.TaskbarDesktopExperienceFlags.enableAltTabKqsFlatenning;
+import static com.android.launcher3.util.Executors.MAIN_EXECUTOR;
+import static com.android.launcher3.util.Executors.getTaskbarUiThread;
+
+import android.app.ActivityManager;
 import android.content.ComponentName;
 import android.content.pm.ActivityInfo;
 import android.view.MotionEvent;
@@ -23,15 +32,17 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.VisibleForTesting;
 
-import com.android.launcher3.Flags;
 import com.android.launcher3.R;
 import com.android.launcher3.taskbar.overlay.TaskbarOverlayContext;
 import com.android.launcher3.taskbar.overlay.TaskbarOverlayDragLayer;
+import com.android.launcher3.util.Preconditions;
 import com.android.launcher3.util.TouchController;
+import com.android.quickstep.RecentsFilterState;
 import com.android.quickstep.RecentsModel;
 import com.android.quickstep.util.DesktopTask;
 import com.android.quickstep.util.GroupTask;
 import com.android.quickstep.util.LayoutUtils;
+import com.android.quickstep.util.SingleTask;
 import com.android.systemui.shared.recents.model.Task;
 import com.android.systemui.shared.recents.model.ThumbnailData;
 import com.android.systemui.shared.system.ActivityManagerWrapper;
@@ -39,10 +50,12 @@ import com.android.systemui.shared.system.ActivityManagerWrapper;
 import java.io.PrintWriter;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Handles initialization of the {@link KeyboardQuickSwitchViewController}.
@@ -53,18 +66,17 @@ public final class KeyboardQuickSwitchController implements
     @VisibleForTesting
     public static final int MAX_TASKS = 6;
 
-    @NonNull private final ControllerCallbacks mControllerCallbacks = new ControllerCallbacks();
+    @VisibleForTesting
+    @NonNull final ControllerCallbacks mControllerCallbacks = new ControllerCallbacks();
     // Callback used to notify when the KQS view is closed.
     @Nullable private Runnable mOnClosed;
-
-    // Initialized on init
-    @Nullable private RecentsModel mModel;
 
     // Used to keep track of the last requested task list id, so that we do not request to load the
     // tasks again if we have already requested it and the task list has not changed
     private int mTaskListChangeId = -1;
     // Only empty before the recent tasks list has been loaded the first time
     @NonNull private List<GroupTask> mTasks = new ArrayList<>();
+    @Nullable private Set<Integer> mFirstHiddenTaskIds;
     // Set of task IDs filtered out of tasks in recents model to generate list of tasks to show in
     // the Keyboard Quick Switch view. Non empty only if the view has been shown in response to
     // toggling taskbar overflow button.
@@ -74,6 +86,8 @@ public final class KeyboardQuickSwitchController implements
 
     // Initialized in init
     private TaskbarControllers mControllers;
+    @Nullable private RecentsModel mModel;
+    private boolean mIsProjectedMode;
 
     @Nullable private KeyboardQuickSwitchViewController mQuickSwitchViewController;
     @Nullable private TaskbarOverlayContext mOverlayContext;
@@ -85,6 +99,7 @@ public final class KeyboardQuickSwitchController implements
     public void init(@NonNull TaskbarControllers controllers) {
         mControllers = controllers;
         mModel = RecentsModel.INSTANCE.get(controllers.taskbarActivityContext);
+        mIsProjectedMode = getDesktopState(mControllers.taskbarActivityContext).isProjectedMode();
     }
 
     void onConfigurationChanged(@ActivityInfo.Config int configChanges) {
@@ -138,6 +153,8 @@ public final class KeyboardQuickSwitchController implements
     private void openQuickSwitchView(int currentFocusedIndex,
             @NonNull Set<Integer> taskIdsToExclude,
             boolean wasOpenedFromTaskbar) {
+        final boolean shouldShowDesktopTasks =
+                mControllers.taskbarDesktopModeController.shouldShowDesktopTasksInTaskbar();
         if (mQuickSwitchViewController != null) {
             if (!mQuickSwitchViewController.isCloseAnimationRunning()) {
                 if (mQuickSwitchViewController.wasOpenedFromTaskbar() == wasOpenedFromTaskbar) {
@@ -154,19 +171,27 @@ public final class KeyboardQuickSwitchController implements
                 if (!mModel.isTaskListValid(mTaskListChangeId) || !taskIdsToExclude.equals(
                         mExcludedTaskIds)) {
                     mExcludedTaskIds = taskIdsToExclude;
-                    mTaskListChangeId = mModel.getTasks((tasks) -> {
-                        processLoadedTasks(tasks, taskIdsToExclude);
-                        mQuickSwitchViewController.updateQuickSwitchView(
-                                mTasks,
-                                mNumHiddenTasks,
-                                currentFocusIndexOverride,
-                                mHasDesktopTask,
-                                mWasDesktopTaskFilteredOut);
-                    });
+                    final KeyboardQuickSwitchViewController viewController =
+                            mQuickSwitchViewController;
+                    mTaskListChangeId = mModel.getTasks(RecentsFilterState.EMPTY_FILTER,
+                            (tasks) -> getTaskbarUiThread().execute(() -> {
+                                processLoadedTasks(
+                                        wasOpenedFromTaskbar,
+                                        shouldShowDesktopTasks,
+                                        tasks,
+                                        taskIdsToExclude);
+                                viewController.updateQuickSwitchView(
+                                        mTasks,
+                                        wasOpenedFromTaskbar ? 0 : mNumHiddenTasks,
+                                        currentFocusIndexOverride,
+                                        mHasDesktopTask,
+                                        mWasDesktopTaskFilteredOut,
+                                        /* useAnimationStartDelay= */ !wasOpenedFromTaskbar);
+                            }));
                 }
 
-                mQuickSwitchViewController.updateLayoutForSurface(wasOpenedFromTaskbar,
-                        currentFocusIndexOverride);
+                mQuickSwitchViewController.updateLayoutForSurface(
+                        wasOpenedFromTaskbar, currentFocusIndexOverride);
                 return;
             } else {
                 // Allow the KQS to be reopened during the close animation to make it more
@@ -176,7 +201,7 @@ public final class KeyboardQuickSwitchController implements
         }
 
         mOverlayContext = mControllers.taskbarOverlayController.requestWindow();
-        if (Flags.taskbarOverflow()) {
+        if (ENABLE_TASKBAR_OVERFLOW.isTrue()) {
             mOverlayContext.getDragLayer().addTouchController(this);
         }
         KeyboardQuickSwitchView keyboardQuickSwitchView =
@@ -188,56 +213,140 @@ public final class KeyboardQuickSwitchController implements
         mQuickSwitchViewController = new KeyboardQuickSwitchViewController(
                 mControllers, mOverlayContext, keyboardQuickSwitchView, mControllerCallbacks);
 
-        final boolean onDesktop =
-                mControllers.taskbarDesktopModeController.getAreDesktopTasksVisible();
-
         if (mModel.isTaskListValid(mTaskListChangeId)
                 && taskIdsToExclude.equals(mExcludedTaskIds)) {
             // When we are opening the KQS with no focus override, check if the first task is
             // running. If not, focus that first task.
             mQuickSwitchViewController.openQuickSwitchView(
                     mTasks,
-                    mNumHiddenTasks,
+                    wasOpenedFromTaskbar ? 0 : mNumHiddenTasks,
                     /* updateTasks= */ false,
                     currentFocusedIndex == -1 && !mControllerCallbacks.isFirstTaskRunning()
                             ? 0 : currentFocusedIndex,
-                    onDesktop,
+                    shouldShowDesktopTasks,
                     mHasDesktopTask,
                     mWasDesktopTaskFilteredOut,
                     wasOpenedFromTaskbar);
             return;
         }
 
+        final KeyboardQuickSwitchViewController viewController = mQuickSwitchViewController;
         mExcludedTaskIds = taskIdsToExclude;
-        mTaskListChangeId = mModel.getTasks((tasks) -> {
-            processLoadedTasks(tasks, taskIdsToExclude);
-            // Check if the first task is running after the recents model has updated so that we use
-            // the correct index.
-            mQuickSwitchViewController.openQuickSwitchView(
-                    mTasks,
-                    mNumHiddenTasks,
-                    /* updateTasks= */ true,
-                    currentFocusedIndex == -1 && !mControllerCallbacks.isFirstTaskRunning()
-                            ? 0 : currentFocusedIndex,
-                    onDesktop,
-                    mHasDesktopTask,
-                    mWasDesktopTaskFilteredOut,
-                    wasOpenedFromTaskbar);
-        });
+        mTaskListChangeId = mModel.getTasks(RecentsFilterState.EMPTY_FILTER,
+                (tasks) -> getTaskbarUiThread().execute(() -> {
+                    processLoadedTasks(
+                            wasOpenedFromTaskbar, shouldShowDesktopTasks, tasks, taskIdsToExclude);
+                    // Check if the first task is running after the recents model has updated so
+                    // that we use the correct index.
+                    viewController.openQuickSwitchView(
+                            mTasks,
+                            wasOpenedFromTaskbar ? 0 : mNumHiddenTasks,
+                            /* updateTasks= */ true,
+                            currentFocusedIndex == -1
+                                    && !mControllerCallbacks.isFirstTaskRunning()
+                                    ? 0 : currentFocusedIndex,
+                            shouldShowDesktopTasks,
+                            mHasDesktopTask,
+                            mWasDesktopTaskFilteredOut,
+                            wasOpenedFromTaskbar);
+                }));
     }
 
-    private boolean shouldExcludeTask(GroupTask task, Set<Integer> taskIdsToExclude) {
-        return Flags.taskbarOverflow() && taskIdsToExclude.contains(task.task1.key.id);
+    private boolean shouldIncludeTask(GroupTask task, Set<Integer> taskIdsToExclude) {
+        return !ENABLE_TASKBAR_OVERFLOW.isTrue()
+                || task.getTasks().stream().noneMatch(t -> taskIdsToExclude.contains(t.key.id));
     }
 
-    private void processLoadedTasks(List<GroupTask> tasks, Set<Integer> taskIdsToExclude) {
+    private void processLoadedTasks(
+            boolean openedFromTaskbar,
+            boolean shouldShowDesktopTasks,
+            List<GroupTask> tasks,
+            Set<Integer> taskIdsToExclude) {
         mHasDesktopTask = false;
         mWasDesktopTaskFilteredOut = false;
-        if (mControllers.taskbarDesktopModeController.getAreDesktopTasksVisible()) {
+
+        if (enableAltTabKqsFlatenning.isTrue()) {
+            processLoadedTasksCombined(tasks, taskIdsToExclude, openedFromTaskbar);
+        } else if (shouldShowDesktopTasks) {
             processLoadedTasksOnDesktop(tasks, taskIdsToExclude);
         } else {
             processLoadedTasksOutsideDesktop(tasks, taskIdsToExclude);
         }
+
+        // With flattened KQS structure, there is no max app limit and so there is no overview.
+        if (enableAltTabKqsFlatenning.isTrue() && !openedFromTaskbar) {
+            mFirstHiddenTaskIds = null;
+            mNumHiddenTasks = 0;
+            return;
+        }
+
+        // Find the non-desktop tasks that were excluded from mTasks when opened from taskbar.
+        // These are the tasks we want to refer to in the overview button.
+        List<GroupTask> hiddenTasks = tasks.stream()
+                .filter(task -> !mTasks.contains(task) && !(task instanceof DesktopTask))
+                .sorted(combinedTasksComparator())
+                .toList();
+
+        mFirstHiddenTaskIds = hiddenTasks.isEmpty() ? null : hiddenTasks.get(0)
+                .getTasks()
+                .stream()
+                .map(task -> task.key.id)
+                .collect(Collectors.toSet());
+        mNumHiddenTasks = hiddenTasks.size();
+    }
+
+    private void processLoadedTasksCombined(List<GroupTask> tasks, Set<Integer> taskIdsToExclude,
+            boolean openedFromTaskbar) {
+        Stream<GroupTask> allTasks = tasks.stream()
+                .flatMap(task -> {
+                    // In case of DesktopTasks, convert each contained task into a new DesktopTask
+                    // this way the view controller will be able to show a thumbnail in KQS view.
+                    if (task instanceof DesktopTask desktopTask) {
+                        return desktopTask.getTasks().stream()
+                                .map(singleTask -> new DesktopTask(desktopTask.getDeskId(),
+                                        desktopTask.getDisplayId(), List.of(singleTask)));
+                    }
+
+                    return Stream.of(task);
+                })
+                .filter(task -> !openedFromTaskbar || task instanceof DesktopTask)
+                .filter(task -> shouldIncludeTask(task, taskIdsToExclude))
+                .filter(this::shouldIncludeTaskBasedOnProjectedMode)
+                .sorted(combinedTasksComparator());
+
+        if (!enableAltTabKqsFlatenning.isTrue() && !openedFromTaskbar) {
+            allTasks = allTasks.limit(MAX_TASKS);
+        }
+
+        mTasks = allTasks.toList();
+    }
+
+    private boolean shouldIncludeTaskBasedOnProjectedMode(GroupTask task) {
+        // When not in projected mode, include tasks from all displays
+        if (!mIsProjectedMode) {
+            return true;
+        }
+
+        int primaryDisplayId = mControllers.taskbarActivityContext.getPrimaryDisplayId();
+
+        // When on primary device in projected mode, only show tasks from the primary device.
+        if (mControllers.taskbarActivityContext.isPrimaryDisplay()) {
+            return task.getDisplayId() == primaryDisplayId;
+        }
+
+        // When on connected display with primary device in projected mode, only include tasks that
+        // are not on primary device.
+        return task.getDisplayId() != primaryDisplayId;
+    }
+
+    private static Comparator<GroupTask> combinedTasksComparator() {
+        return Comparator.comparingLong((GroupTask groupTask) ->
+                        groupTask.getTasks().stream()
+                                .map(task -> task.key.lastActiveTime)
+                                .max(Comparator.naturalOrder())
+                                // Empty tasks list shouldn't be possible so return -1 in that case.
+                                .orElse(-1L))
+                .reversed();
     }
 
     private void processLoadedTasksOutsideDesktop(List<GroupTask> tasks,
@@ -246,7 +355,7 @@ public final class KeyboardQuickSwitchController implements
         Collections.reverse(tasks);
         mTasks = tasks.stream()
                 .filter(task -> !(task instanceof DesktopTask)
-                        && !shouldExcludeTask(task, taskIdsToExclude))
+                        && shouldIncludeTask(task, taskIdsToExclude))
                 .limit(MAX_TASKS)
                 .collect(Collectors.toList());
 
@@ -259,38 +368,31 @@ public final class KeyboardQuickSwitchController implements
                 break;
             }
         }
-
-        mNumHiddenTasks = Math.max(0,
-                tasks.size() - (mWasDesktopTaskFilteredOut ? 1 : 0) - MAX_TASKS);
     }
 
     private void processLoadedTasksOnDesktop(List<GroupTask> tasks, Set<Integer> taskIdsToExclude) {
-        // Find the single desktop task that contains a grouping of desktop tasks
-        DesktopTask desktopTask = findDesktopTask(tasks);
-
-        if (desktopTask != null) {
-            mTasks = desktopTask.tasks.stream()
-                    .map(GroupTask::new)
-                    .filter(task -> !shouldExcludeTask(task, taskIdsToExclude))
-                    .collect(Collectors.toList());
-            // All other tasks, apart from the grouped desktop task, are hidden
-            mNumHiddenTasks = Math.max(0, tasks.size() - 1);
-        } else {
-            // Desktop tasks were visible, but the recents entry is missing. Fall back to empty list
-            mTasks = Collections.emptyList();
-            mNumHiddenTasks = tasks.size();
-        }
-    }
-
-    @Nullable
-    private DesktopTask findDesktopTask(List<GroupTask> tasks) {
-        return (DesktopTask) tasks.stream()
+        // Find all desktop tasks.
+        List<DesktopTask> desktopTasks = tasks.stream()
                 .filter(t -> t instanceof DesktopTask)
-                .findFirst()
-                .orElse(null);
+                .map(t -> (DesktopTask) t)
+                .toList();
+
+        // Apps on the connected displays seem to be in different Desktop tasks even with the
+        // multiple desktops flag disabled. So, until multiple desktops is implemented the following
+        // should help with team-fooding Alt+tab on connected displays. Post multiple desktop,
+        // further changes maybe required to support launching selected desktops.
+        mTasks = desktopTasks.stream()
+                .flatMap(t -> t.getTasks().stream())
+                .map(SingleTask::new)
+                .filter(task -> shouldIncludeTask(task, taskIdsToExclude))
+                .collect(Collectors.toList());
     }
 
-    void closeQuickSwitchView() {
+    /**
+     * Closes the Keyboard Quick Switch view, usually in response to a specific action like tapping
+     * outside the view or pressing the Escape key.
+     */
+    public void closeQuickSwitchView() {
         closeQuickSwitchView(true);
     }
 
@@ -304,11 +406,12 @@ public final class KeyboardQuickSwitchController implements
     /**
      * See {@link TaskbarUIController#launchFocusedTask()}
      */
-    int launchFocusedTask() {
-        // Return -1 so that the RecentsView is not incorrectly opened when the user closes the
+    @Nullable
+    Set<Integer> launchFocusedTask() {
+        // Return null so that the RecentsView is not incorrectly opened when the user closes the
         // quick switch view by tapping the screen or when there are no recent tasks.
         return mQuickSwitchViewController == null || mTasks.isEmpty()
-                ? -1 : mQuickSwitchViewController.launchFocusedTask();
+                ? null : mQuickSwitchViewController.launchFocusedTask();
     }
 
     @Override
@@ -320,7 +423,7 @@ public final class KeyboardQuickSwitchController implements
     public boolean onControllerInterceptTouchEvent(MotionEvent ev) {
         if (mQuickSwitchViewController == null
                 || mOverlayContext == null
-                || !Flags.taskbarOverflow()) {
+                || !ENABLE_TASKBAR_OVERFLOW.isTrue()) {
             return false;
         }
 
@@ -338,6 +441,26 @@ public final class KeyboardQuickSwitchController implements
         }
     }
 
+    @VisibleForTesting
+    boolean isShownFromTaskbar() {
+        return isShown() && mQuickSwitchViewController.wasOpenedFromTaskbar();
+    }
+
+    public boolean isShown() {
+        return mQuickSwitchViewController != null
+                && !mQuickSwitchViewController.isCloseAnimationRunning();
+    }
+
+    @VisibleForTesting
+    List<Integer> shownTaskIds() {
+        if (!isShown()) {
+            return Collections.emptyList();
+        }
+
+        return mTasks.stream().flatMap(
+                groupTask -> groupTask.getTasks().stream().map(task -> task.key.id)).toList();
+    }
+
     @Override
     public void dumpLogs(String prefix, PrintWriter pw) {
         pw.println(prefix + "KeyboardQuickSwitchController:");
@@ -349,15 +472,12 @@ public final class KeyboardQuickSwitchController implements
         pw.println(prefix + "\tmWasDesktopTaskFilteredOut=" + mWasDesktopTaskFilteredOut);
         pw.println(prefix + "\tmTasks=[");
         for (GroupTask task : mTasks) {
-            Task task1 = task.task1;
-            Task task2 = task.task2;
-            ComponentName cn1 = task1.getTopComponent();
-            ComponentName cn2 = task2 != null ? task2.getTopComponent() : null;
-            pw.println(prefix + "\t\tt1: (id=" + task1.key.id
-                    + "; package=" + (cn1 != null ? cn1.getPackageName() + ")" : "no package)")
-                    + " t2: (id=" + (task2 != null ? task2.key.id : "-1")
-                    + "; package=" + (cn2 != null ? cn2.getPackageName() + ")"
-                    : "no package)"));
+            int count = 0;
+            for (Task t : task.getTasks()) {
+                ComponentName cn = t.getTopComponent();
+                pw.println(prefix + "\t\tt" + (++count) + ": (id=" + t.key.id
+                        + "; package=" + (cn != null ? cn.getPackageName() + ")" : "no package)"));
+            }
         }
         pw.println(prefix + "\t]");
 
@@ -373,21 +493,36 @@ public final class KeyboardQuickSwitchController implements
             return index < 0 || index >= mTasks.size() ? null : mTasks.get(index);
         }
 
-        void updateThumbnailInBackground(Task task, Consumer<ThumbnailData> callback) {
-            mModel.getThumbnailCache().getThumbnailInBackground(task,
-                    thumbnailData -> {
+        void updateThumbnailInBackground(
+                Task task, boolean isTaskRunning, Consumer<ThumbnailData> callback) {
+            Consumer<ThumbnailData> wrappedCallback = thumbnailData ->
+                    getTaskbarUiThread().execute(() -> {
                         task.thumbnail = thumbnailData;
                         callback.accept(thumbnailData);
                     });
+            MAIN_EXECUTOR.execute(() -> {
+                if (!enableKqsForceTakeRunningTaskThumbnail() || !isTaskRunning) {
+                    mModel.getThumbnailCache().getThumbnailInBackground(task, wrappedCallback);
+                    return;
+                }
+                ThumbnailData thumbnailData =
+                        ActivityManagerWrapper.getInstance().takeTaskThumbnail(task.key.id);
+
+                mModel.getThumbnailCache().updateTaskSnapShot(task.key.id, thumbnailData);
+
+                wrappedCallback.accept(thumbnailData);
+            });
         }
 
         void updateIconInBackground(Task task, Consumer<Task> callback) {
-            mModel.getIconCache().getIconInBackground(task, (icon, contentDescription, title) -> {
-                task.icon = icon;
-                task.titleDescription = contentDescription;
-                task.title = title;
-                callback.accept(task);
-            });
+            Preconditions.assertTaskbarUiThread();
+            mModel.getIconCache().getIconInBackground(
+                    task, getTaskbarUiThread(), (icon, contentDescription, title) -> {
+                        task.icon = icon;
+                        task.titleDescription = contentDescription;
+                        task.title = title;
+                        callback.accept(task);
+                    });
         }
 
         void onCloseStarted() {
@@ -398,7 +533,7 @@ public final class KeyboardQuickSwitchController implements
         }
 
         void onCloseComplete() {
-            if (Flags.taskbarOverflow() && mOverlayContext != null) {
+            if (ENABLE_TASKBAR_OVERFLOW.isTrue() && mOverlayContext != null) {
                 mOverlayContext.getDragLayer()
                         .removeTouchController(KeyboardQuickSwitchController.this);
             }
@@ -410,11 +545,14 @@ public final class KeyboardQuickSwitchController implements
             if (task == null) {
                 return false;
             }
-            int runningTaskId = ActivityManagerWrapper.getInstance().getRunningTask().taskId;
-            Task task2 = task.task2;
+            ActivityManager.RunningTaskInfo runningTaskInfo =
+                    ActivityManagerWrapper.getInstance().getRunningTask();
+            if (runningTaskInfo == null) {
+                return false;
+            }
 
-            return runningTaskId == task.task1.key.id
-                    || (task2 != null && runningTaskId == task2.key.id);
+            int runningTaskId = runningTaskInfo.taskId;
+            return task.containsTask(runningTaskId);
         }
 
         boolean isFirstTaskRunning() {
@@ -423,7 +561,18 @@ public final class KeyboardQuickSwitchController implements
 
         boolean isAspectRatioSquare() {
             return mControllers != null && LayoutUtils.isAspectRatioSquare(
-                    mControllers.taskbarActivityContext.getDeviceProfile().aspectRatio);
+                    mControllers.taskbarActivityContext.getDeviceProfile().getDeviceProperties().getAspectRatio());
+        }
+
+        boolean isLandscape() {
+            return mControllers != null
+                    && mControllers.taskbarActivityContext
+                    .getDeviceProfile().getDeviceProperties().isLandscape();
+        }
+
+        @Nullable
+        Set<Integer> getFirstHiddenTaskIds() {
+            return mFirstHiddenTaskIds;
         }
     }
 }

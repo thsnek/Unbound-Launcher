@@ -16,27 +16,25 @@
 
 package com.android.launcher3.widget;
 
-import static android.graphics.Paint.ANTI_ALIAS_FLAG;
-import static android.graphics.Paint.DITHER_FLAG;
-import static android.graphics.Paint.FILTER_BITMAP_FLAG;
-
-import static com.android.launcher3.graphics.PreloadIconDrawable.newPendingIcon;
-import static com.android.launcher3.icons.FastBitmapDrawable.getDisabledColorFilter;
+import static com.android.launcher3.anim.AnimatorListeners.forEndCallback;
+import static com.android.launcher3.graphics.PreloadIconDelegate.newPendingIcon;
+import static com.android.launcher3.model.data.LauncherAppWidgetInfo.FLAG_PROVIDER_NOT_READY;
+import static com.android.launcher3.icons.cache.CacheLookupFlag.DEFAULT_LOOKUP_FLAG;
 import static com.android.launcher3.util.Executors.MAIN_EXECUTOR;
 
+import android.animation.ObjectAnimator;
 import android.appwidget.AppWidgetProviderInfo;
 import android.content.Context;
-import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.Matrix;
-import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.Rect;
-import android.graphics.RectF;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Message;
 import android.text.Layout;
 import android.text.StaticLayout;
 import android.text.TextPaint;
@@ -60,8 +58,11 @@ import com.android.launcher3.icons.IconCache.ItemInfoUpdateReceiver;
 import com.android.launcher3.model.data.ItemInfoWithIcon;
 import com.android.launcher3.model.data.LauncherAppWidgetInfo;
 import com.android.launcher3.model.data.PackageItemInfo;
+import com.android.launcher3.util.RunnableList;
 import com.android.launcher3.util.SafeCloseable;
 import com.android.launcher3.util.Themes;
+import com.android.launcher3.util.ViewEx;
+import com.android.launcher3.widget.ListenableAppWidgetHost.ProviderChangedListener;
 
 import java.util.List;
 
@@ -75,12 +76,11 @@ public class PendingAppWidgetHostView extends LauncherAppWidgetHostView
     private static final int FLAG_DRAW_LABEL = 4;
 
     private static final int DEFERRED_ALPHA = 0x77;
-
+    private static final long PENDING_WIDGET_FADE_OUT_MS = 200L;
     private final Rect mRect = new Rect();
 
-    private final Matrix mMatrix = new Matrix();
-    private final RectF mPreviewBitmapRect = new RectF();
-    private final RectF mCanvasRect = new RectF();
+    private final Handler mHandler = new Handler(Looper.getMainLooper());
+    private final RunnableList mOnDetachCleanup = new RunnableList();
 
     private final LauncherWidgetHolder mWidgetHolder;
     private final LauncherAppWidgetProviderInfo mAppwidget;
@@ -90,7 +90,6 @@ public class PendingAppWidgetHostView extends LauncherAppWidgetHostView
     private final CharSequence mLabel;
 
     private OnClickListener mClickListener;
-    private SafeCloseable mOnDetachCleanup;
 
     private int mDragFlags;
 
@@ -102,10 +101,9 @@ public class PendingAppWidgetHostView extends LauncherAppWidgetHostView
 
     private final TextPaint mPaint;
 
-    private final Paint mPreviewPaint;
     private Layout mSetupTextLayout;
 
-    @Nullable private Bitmap mPreviewBitmap;
+    @Nullable private Drawable mPreviewDrawable;
 
     public PendingAppWidgetHostView(Context context, LauncherWidgetHolder widgetHolder,
             LauncherAppWidgetInfo info, @Nullable LauncherAppWidgetProviderInfo appWidget) {
@@ -114,9 +112,10 @@ public class PendingAppWidgetHostView extends LauncherAppWidgetHostView
 
     public PendingAppWidgetHostView(Context context, LauncherWidgetHolder widgetHolder,
             LauncherAppWidgetInfo info, @Nullable LauncherAppWidgetProviderInfo appWidget,
-            @Nullable Bitmap previewBitmap) {
+            @Nullable Drawable previewDrawable) {
         this(context, widgetHolder, info, appWidget,
-                context.getResources().getText(R.string.gadget_complete_setup_text), previewBitmap);
+                context.getResources().getText(R.string.gadget_complete_setup_text),
+                previewDrawable);
         super.updateAppWidget(null);
         setOnClickListener(mActivityContext.getItemOnClickListener());
 
@@ -124,7 +123,8 @@ public class PendingAppWidgetHostView extends LauncherAppWidgetHostView
             info.pendingItemInfo = new PackageItemInfo(info.providerName.getPackageName(),
                     info.user);
             LauncherAppState.getInstance(context).getIconCache()
-                    .updateIconInBackground(this, info.pendingItemInfo);
+                    .updateIconInBackground(getContext().getMainExecutor(), this,
+                            info.pendingItemInfo, DEFAULT_LOOKUP_FLAG);
         } else {
             reapplyItemInfo(info.pendingItemInfo);
         }
@@ -133,7 +133,7 @@ public class PendingAppWidgetHostView extends LauncherAppWidgetHostView
     public PendingAppWidgetHostView(
             Context context, LauncherWidgetHolder widgetHolder,
             int appWidgetId, @NonNull LauncherAppWidgetProviderInfo appWidget) {
-        this(context, widgetHolder, new LauncherAppWidgetInfo(appWidgetId, appWidget.provider),
+        this(context, widgetHolder, new LauncherAppWidgetInfo(appWidgetId, appWidget),
                 appWidget, appWidget.label, null);
         getBackground().mutate().setAlpha(DEFERRED_ALPHA);
 
@@ -144,22 +144,23 @@ public class PendingAppWidgetHostView extends LauncherAppWidgetHostView
     }
 
     /**
-     * Set {@link Bitmap} of widget preview and update background drawable. When showing preview
-     * bitmap, we shouldn't draw background.
+     * Updates the background to either a pending widget background drawable or the preview
+     * drawable.
      */
-    public void setPreviewBitmapAndUpdateBackground(@Nullable Bitmap previewBitmap) {
-        setBackgroundResource(previewBitmap != null ? 0 : R.drawable.pending_widget_bg);
-        if (this.mPreviewBitmap == previewBitmap) {
-            return;
+    public void setPreviewDrawableAndUpdateBackground(@Nullable Drawable previewDrawable) {
+        if (shouldShowPendingWidget(previewDrawable)) {
+            setBackgroundResource(R.drawable.pending_widget_bg);
+        } else if (mPreviewDrawable != previewDrawable) {
+            setBackground(previewDrawable);
         }
-        this.mPreviewBitmap = previewBitmap;
+        this.mPreviewDrawable = previewDrawable;
         invalidate();
     }
 
     private PendingAppWidgetHostView(Context context,
             LauncherWidgetHolder widgetHolder, LauncherAppWidgetInfo info,
             LauncherAppWidgetProviderInfo appwidget, CharSequence label,
-            @Nullable Bitmap previewBitmap) {
+            @Nullable Drawable previewDrawable) {
         super(new ContextThemeWrapper(context, R.style.WidgetContainerTheme));
         mWidgetHolder = widgetHolder;
         mAppwidget = appwidget;
@@ -172,12 +173,11 @@ public class PendingAppWidgetHostView extends LauncherAppWidgetHostView
         mPaint.setColor(Themes.getAttrColor(getContext(), android.R.attr.textColorPrimary));
         mPaint.setTextSize(TypedValue.applyDimension(
                 TypedValue.COMPLEX_UNIT_PX,
-                mActivityContext.getDeviceProfile().iconTextSizePx,
+                mActivityContext.getDeviceProfile().getWorkspaceProfile().getIconTextSizePx(),
                 getResources().getDisplayMetrics()));
-        mPreviewPaint = new Paint(ANTI_ALIAS_FLAG | DITHER_FLAG | FILTER_BITMAP_FLAG);
 
         setWillNotDraw(false);
-        setPreviewBitmapAndUpdateBackground(previewBitmap);
+        setPreviewDrawableAndUpdateBackground(previewDrawable);
     }
 
     @Override
@@ -210,16 +210,15 @@ public class PendingAppWidgetHostView extends LauncherAppWidgetHostView
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
 
+        mOnDetachCleanup.executeAllAndClear();
         if ((mAppwidget != null)
                 && !mInfo.hasRestoreFlag(LauncherAppWidgetInfo.FLAG_ID_NOT_VALID)
                 && mInfo.restoreStatus != LauncherAppWidgetInfo.RESTORE_COMPLETED) {
             // If the widget is not completely restored, but has a valid ID, then listen of
             // updates from provider app for potential restore complete.
-            if (mOnDetachCleanup != null) {
-                mOnDetachCleanup.close();
-            }
-            mOnDetachCleanup = mWidgetHolder.addOnUpdateListener(
+            SafeCloseable updateCleanup = mWidgetHolder.addOnUpdateListener(
                     mInfo.appWidgetId, mAppwidget, this::checkIfRestored);
+            mOnDetachCleanup.add(updateCleanup::close);
             checkIfRestored();
         }
     }
@@ -227,10 +226,7 @@ public class PendingAppWidgetHostView extends LauncherAppWidgetHostView
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
-        if (mOnDetachCleanup != null) {
-            mOnDetachCleanup.close();
-            mOnDetachCleanup = null;
-        }
+        mOnDetachCleanup.executeAllAndClear();
     }
 
     /**
@@ -251,6 +247,23 @@ public class PendingAppWidgetHostView extends LauncherAppWidgetHostView
             launcher.removeItem(this, info, false  /* deleteFromDb */,
                     "widget removed because of configuration change");
             launcher.bindAppWidget(info);
+            animateShowReinflatedWidget(
+                    launcher.getWorkspace().getWidgetForAppWidgetId(info.appWidgetId));
+
+        }
+    }
+
+    private void animateShowReinflatedWidget(View reInflatedWidget) {
+        if (reInflatedWidget != null) {
+            Drawable snapshot = ViewEx.captureSnapshotAsDrawable(
+                    this, "PendingWidgetFadeOut", getWidth(), getHeight());
+            snapshot.setBounds(0, 0, getWidth(), getHeight());
+            reInflatedWidget.getOverlay().add(snapshot);
+
+            ObjectAnimator anim = ObjectAnimator.ofInt(snapshot, "alpha", 255, 0);
+            anim.setDuration(PENDING_WIDGET_FADE_OUT_MS).addListener(forEndCallback(
+                    () -> reInflatedWidget.getOverlay().remove(snapshot)));
+            anim.start();
         }
     }
 
@@ -295,43 +308,30 @@ public class PendingAppWidgetHostView extends LauncherAppWidgetHostView
             mCenterDrawable.setCallback(null);
             mCenterDrawable = null;
         }
-        mDragFlags = 0;
-        if (info.bitmap.icon != null) {
-            mDragFlags = FLAG_DRAW_ICON;
+        mDragFlags = FLAG_DRAW_ICON;
 
-            Drawable widgetCategoryIcon = getWidgetCategoryIcon();
-            // The view displays three modes,
-            //   1) App icon in the center
-            //   2) Preload icon in the center
-            //   3) App icon in the center with a setup icon on the top left corner.
-            if (mDisabledForSafeMode) {
-                if (widgetCategoryIcon == null) {
-                    FastBitmapDrawable disabledIcon = info.newIcon(getContext());
-                    disabledIcon.setIsDisabled(true);
-                    mCenterDrawable = disabledIcon;
-                } else {
-                    widgetCategoryIcon.setColorFilter(getDisabledColorFilter());
-                    mCenterDrawable = widgetCategoryIcon;
-                }
-                mSettingIconDrawable = null;
-            } else if (isReadyForClickSetup()) {
-                mCenterDrawable = widgetCategoryIcon == null
-                        ? info.newIcon(getContext())
-                        : widgetCategoryIcon;
-                mSettingIconDrawable = getResources().getDrawable(R.drawable.ic_setting).mutate();
-                updateSettingColor(info.bitmap.color);
+        // The view displays three modes,
+        //   1) App icon in the center
+        //   2) Preload icon in the center
+        //   3) App icon in the center with a setup icon on the top left corner.
+        if (mDisabledForSafeMode) {
+            FastBitmapDrawable disabledIcon = info.newIcon(getContext());
+            disabledIcon.setDisabled(true);
+            mCenterDrawable = disabledIcon;
+            mSettingIconDrawable = null;
+        } else if (isReadyForClickSetup()) {
+            mCenterDrawable = info.newIcon(getContext());
+            mSettingIconDrawable = getResources().getDrawable(R.drawable.ic_setting).mutate();
+            updateSettingColor(info.bitmap.color);
 
-                mDragFlags |= FLAG_DRAW_SETTINGS | FLAG_DRAW_LABEL;
-            } else {
-                mCenterDrawable = widgetCategoryIcon == null
-                        ? newPendingIcon(getContext(), info)
-                        : widgetCategoryIcon;
-                mSettingIconDrawable = null;
-                applyState();
-            }
-            mCenterDrawable.setCallback(this);
-            mDrawableSizeChanged = true;
+            mDragFlags |= FLAG_DRAW_SETTINGS | FLAG_DRAW_LABEL;
+        } else {
+            mCenterDrawable = newPendingIcon(info, getContext());
+            mSettingIconDrawable = null;
+            applyState();
         }
+        mCenterDrawable.setCallback(this);
+        mDrawableSizeChanged = true;
         invalidate();
     }
 
@@ -350,6 +350,11 @@ public class PendingAppWidgetHostView extends LauncherAppWidgetHostView
     }
 
     public void applyState() {
+        if (mCenterDrawable instanceof FastBitmapDrawable fb
+                && mInfo.pendingItemInfo != null
+                && !fb.isSameInfo(mInfo.pendingItemInfo.bitmap)) {
+            reapplyItemInfo(mInfo.pendingItemInfo);
+        }
         if (mCenterDrawable != null) {
             mCenterDrawable.setLevel(Math.max(mInfo.installProgress, 0));
         }
@@ -405,7 +410,10 @@ public class PendingAppWidgetHostView extends LauncherAppWidgetHostView
             iconSize = maxSize / settingIconScaleFactor;
         }
 
-        int actualIconSize = (int) Math.min(iconSize, grid.iconSizePx);
+        int actualIconSize = (int) Math.min(
+                iconSize,
+                grid.getWorkspaceProfile().getIconSizePx()
+        );
 
         // Icon top when we do not draw the text
         int iconTop = (getHeight() - actualIconSize) / 2;
@@ -420,12 +428,14 @@ public class PendingAppWidgetHostView extends LauncherAppWidgetHostView
 
             // Extra icon size due to the setting icon
             float minHeightWithText = textHeight + actualIconSize * settingIconScaleFactor
-                    + grid.iconDrawablePaddingPx;
+                    + grid.getWorkspaceProfile().getIconDrawablePaddingPx();
 
             if (minHeightWithText < availableHeight) {
                 // We can draw the text as well
-                iconTop = (getHeight() - textHeight
-                        - grid.iconDrawablePaddingPx - actualIconSize) / 2;
+                iconTop = (getHeight()
+                        - textHeight
+                        - grid.getWorkspaceProfile().getIconDrawablePaddingPx()
+                        - actualIconSize) / 2;
 
             } else {
                 // We can't draw the text. Let the iconTop be same as before.
@@ -448,19 +458,14 @@ public class PendingAppWidgetHostView extends LauncherAppWidgetHostView
         if (mSetupTextLayout != null) {
             // Set up position for dragging the text
             mRect.left = paddingLeft + minPadding;
-            mRect.top = mCenterDrawable.getBounds().bottom + grid.iconDrawablePaddingPx;
+            mRect.top = mCenterDrawable.getBounds().bottom
+                    + grid.getWorkspaceProfile().getIconDrawablePaddingPx();
         }
     }
 
     @Override
     protected void onDraw(Canvas canvas) {
-        if (mPreviewBitmap != null
-                && (mInfo.restoreStatus & LauncherAppWidgetInfo.FLAG_UI_NOT_READY) != 0) {
-            mPreviewBitmapRect.set(0, 0, mPreviewBitmap.getWidth(), mPreviewBitmap.getHeight());
-            mCanvasRect.set(0, 0, getWidth(), getHeight());
-
-            mMatrix.setRectToRect(mPreviewBitmapRect, mCanvasRect, Matrix.ScaleToFit.CENTER);
-            canvas.drawBitmap(mPreviewBitmap, mMatrix, mPreviewPaint);
+        if (!shouldShowPendingWidget(mPreviewDrawable)) {
             return;
         }
         if (mCenterDrawable == null) {
@@ -485,17 +490,78 @@ public class PendingAppWidgetHostView extends LauncherAppWidgetHostView
         }
     }
 
+    private boolean shouldShowPendingWidget(@Nullable Drawable previewDrawable) {
+        return previewDrawable == null
+                || (mInfo.restoreStatus & LauncherAppWidgetInfo.FLAG_UI_NOT_READY) == 0;
+    }
+
     /**
-     * Returns the widget category icon for {@link #mInfo}.
-     *
-     * <p>If {@link #mInfo}'s category is {@code PackageItemInfo#NO_CATEGORY} or unknown, returns
-     * {@code null}.
+     * Creates a runnable runnable which tries to refresh the widget if it is restored
      */
-    @Nullable
-    private Drawable getWidgetCategoryIcon() {
-        if (mInfo.pendingItemInfo.widgetCategory == WidgetSections.NO_CATEGORY) {
-            return null;
+    public void postProviderAvailabilityCheck() {
+        if (!mInfo.hasRestoreFlag(FLAG_PROVIDER_NOT_READY) && getAppWidgetInfo() == null) {
+            // If the info state suggests that the provider is ready, but there is no
+            // provider info attached on this pending view, recreate when the provider is available
+            DeferredWidgetRefresh restoreRunnable = new DeferredWidgetRefresh();
+            mOnDetachCleanup.add(restoreRunnable::cleanup);
+            mHandler.post(restoreRunnable::notifyWidgetProvidersChanged);
         }
-        return mInfo.pendingItemInfo.newIcon(getContext());
+    }
+
+    /**
+     * Used as a workaround to ensure that the AppWidgetService receives the
+     * PACKAGE_ADDED broadcast before updating widgets.
+     *
+     * This class will periodically check for the availability of the WidgetProvider as a result
+     * of providerChanged callback from the host. When the provider is available or a timeout of
+     * 10-sec is reached, it reinflates the pending-widget which in-turn goes through the process
+     * of re-evaluating the pending state of the widget,
+     */
+    private class DeferredWidgetRefresh implements Runnable, ProviderChangedListener {
+        private boolean mRefreshPending = true;
+
+        DeferredWidgetRefresh() {
+            mWidgetHolder.addProviderChangeListener(this);
+            // Force refresh after 10 seconds, if we don't get the provider changed event.
+            // This could happen when the provider is no longer available in the app.
+            Message msg = Message.obtain(getHandler(), this);
+            msg.obj = DeferredWidgetRefresh.class;
+            mHandler.sendMessageDelayed(msg, 10000);
+        }
+
+        /**
+         * Reinflate the widget if it is still attached.
+         */
+        @Override
+        public void run() {
+            cleanup();
+            if (mRefreshPending) {
+                reInflate();
+                mRefreshPending = false;
+            }
+        }
+
+        @Override
+        public void notifyWidgetProvidersChanged() {
+            final AppWidgetProviderInfo widgetInfo;
+            WidgetManagerHelper widgetHelper = new WidgetManagerHelper(getContext());
+            if (mInfo.hasRestoreFlag(LauncherAppWidgetInfo.FLAG_ID_NOT_VALID)) {
+                widgetInfo = widgetHelper.findProvider(mInfo.providerName, mInfo.user);
+            } else {
+                widgetInfo = widgetHelper.getLauncherAppWidgetInfo(mInfo.appWidgetId,
+                        mInfo.getTargetComponent());
+            }
+            if (widgetInfo != null) {
+                run();
+            }
+        }
+
+        /**
+         * Removes any scheduled callbacks and change listeners, no-op if nothing is scheduled
+         */
+        public void cleanup() {
+            mWidgetHolder.removeProviderChangeListener(this);
+            mHandler.removeCallbacks(this);
+        }
     }
 }

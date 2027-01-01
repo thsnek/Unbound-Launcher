@@ -17,7 +17,7 @@ package com.android.launcher3.taskbar;
 
 import static com.android.quickstep.util.BorderAnimator.DEFAULT_BORDER_COLOR;
 
-import android.animation.Animator;
+import android.animation.AnimatorSet;
 import android.content.Context;
 import android.content.res.Resources;
 import android.content.res.TypedArray;
@@ -26,7 +26,9 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.drawable.Drawable;
 import android.util.AttributeSet;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.ImageView;
 
 import androidx.annotation.ColorInt;
@@ -34,12 +36,16 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.constraintlayout.widget.ConstraintLayout;
 
+import com.android.launcher3.DeviceProfile;
 import com.android.launcher3.R;
 import com.android.launcher3.util.Preconditions;
-import com.android.launcher3.util.SplitConfigurationOptions.SplitBounds;
+import com.android.launcher3.views.ActivityContext;
 import com.android.quickstep.util.BorderAnimator;
 import com.android.systemui.shared.recents.model.Task;
 import com.android.systemui.shared.recents.model.ThumbnailData;
+import com.android.wm.shell.shared.TypefaceUtils;
+import com.android.wm.shell.shared.TypefaceUtils.FontFamily;
+import com.android.wm.shell.shared.split.SplitBounds;
 
 import kotlin.Unit;
 
@@ -53,8 +59,9 @@ public class KeyboardQuickSwitchTaskView extends ConstraintLayout {
     private static final float THUMBNAIL_BLUR_RADIUS = 1f;
     private static final int INVALID_BORDER_RADIUS = -1;
 
-    @ColorInt private final int mBorderColor;
-    @ColorInt private final int mBorderRadius;
+    @ColorInt private final int mFocusBorderColor;
+    @ColorInt private int mHoverBorderColor;
+    private final int mBorderRadius;
 
     @Nullable private BorderAnimator mBorderAnimator;
 
@@ -63,6 +70,14 @@ public class KeyboardQuickSwitchTaskView extends ConstraintLayout {
     @Nullable private ImageView mIcon1;
     @Nullable private ImageView mIcon2;
     @Nullable private View mContent;
+
+    private boolean mIsFocused = false;
+    private boolean mIsHovered = false;
+
+    // Describe the task position in the parent container. Used to add information about the task's
+    // position in a task list to the task view's content description.
+    private int mIndexInParent = -1;
+    private int mTotalTasksInParent = -1;
 
     public KeyboardQuickSwitchTaskView(@NonNull Context context) {
         this(context, null);
@@ -87,9 +102,21 @@ public class KeyboardQuickSwitchTaskView extends ConstraintLayout {
                 attrs, R.styleable.TaskView, defStyleAttr, defStyleRes);
 
         setWillNotDraw(false);
+        setAccessibilityDelegate(new AccessibilityDelegate() {
+            @Override
+            public void onInitializeAccessibilityNodeInfo(@NonNull View host,
+                    @NonNull AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.removeAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK);
+                info.setClickable(false);
+                info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SELECT);
+            }
+        });
 
-        mBorderColor = ta.getColor(
+        mFocusBorderColor = ta.getColor(
                 R.styleable.TaskView_focusBorderColor, DEFAULT_BORDER_COLOR);
+        mHoverBorderColor = ta.getColor(R.styleable.TaskView_hoverBorderColor,
+                DEFAULT_BORDER_COLOR);
         mBorderRadius = ta.getDimensionPixelSize(
                 R.styleable.TaskView_focusBorderRadius, INVALID_BORDER_RADIUS);
         ta.recycle();
@@ -104,28 +131,46 @@ public class KeyboardQuickSwitchTaskView extends ConstraintLayout {
         mIcon2 = findViewById(R.id.icon_2);
         mContent = findViewById(R.id.content);
 
-        Resources resources = mContext.getResources();
-
         Preconditions.assertNotNull(mContent);
+
+        TypefaceUtils.setTypeface(
+                mContent.findViewById(R.id.large_text),
+                FontFamily.GSF_HEADLINE_LARGE_EMPHASIZED
+        );
+        TypefaceUtils.setTypeface(
+                mContent.findViewById(R.id.small_text),
+                FontFamily.GSF_LABEL_LARGE
+        );
+
+        Resources resources = mContext.getResources();
         mBorderAnimator = BorderAnimator.createScalingBorderAnimator(
                 /* borderRadiusPx= */ mBorderRadius != INVALID_BORDER_RADIUS
                         ? mBorderRadius
                         : resources.getDimensionPixelSize(
                                 R.dimen.keyboard_quick_switch_task_view_radius),
                 /* borderWidthPx= */ resources.getDimensionPixelSize(
-                                R.dimen.keyboard_quick_switch_border_width),
+                        R.dimen.keyboard_quick_switch_border_width),
+                /* borderStrokePx= */ resources.getDimensionPixelSize(
+                        R.dimen.keyboard_quick_switch_border_stroke),
                 /* boundsBuilder= */ bounds -> {
                     bounds.set(0, 0, getWidth(), getHeight());
                     return Unit.INSTANCE;
                 },
                 /* targetView= */ this,
                 /* contentView= */ mContent,
-                /* borderColor= */ mBorderColor);
+                /* borderColor= */ mFocusBorderColor);
     }
 
-    @Nullable
-    protected Animator getFocusAnimator(boolean focused) {
-        return mBorderAnimator == null ? null : mBorderAnimator.buildAnimator(focused);
+    protected void addFocusAnimation(boolean focused, AnimatorSet animation) {
+        mIsFocused = focused;
+
+        if (mBorderAnimator == null) {
+            return;
+        }
+
+        mBorderAnimator.setBorderColor((mIsFocused || !mIsHovered)
+                ? mFocusBorderColor : mHoverBorderColor);
+        animation.play(mBorderAnimator.buildAnimator(mIsFocused || mIsHovered));
     }
 
     @Override
@@ -136,6 +181,24 @@ public class KeyboardQuickSwitchTaskView extends ConstraintLayout {
         }
     }
 
+    @Override
+    public boolean onHoverEvent(MotionEvent event) {
+        if (mBorderAnimator == null) {
+            return super.onHoverEvent(event);
+        }
+
+        if (event.getAction() != MotionEvent.ACTION_HOVER_ENTER
+                && event.getAction() != MotionEvent.ACTION_HOVER_EXIT) {
+            return super.onHoverEvent(event);
+        }
+
+        mIsHovered = event.getAction() == MotionEvent.ACTION_HOVER_ENTER;
+        mBorderAnimator.setBorderColor((mIsHovered || !mIsFocused)
+                ? mHoverBorderColor : mFocusBorderColor);
+        mBorderAnimator.setBorderVisibility(mIsHovered || mIsFocused, true);
+        return super.onHoverEvent(event);
+    }
+
     protected void setThumbnails(
             @NonNull Task task1,
             @Nullable Task task2,
@@ -144,34 +207,49 @@ public class KeyboardQuickSwitchTaskView extends ConstraintLayout {
         applyThumbnail(mThumbnailView1, task1, thumbnailUpdateFunction);
         applyThumbnail(mThumbnailView2, task2, thumbnailUpdateFunction);
 
+        // Update content description, even in cases task icons, and content descriptions need to be
+        // loaded asynchronously to ensure that the task has non empty description (assuming task
+        // position information was set), as KeyboardQuickSwitch view may request accessibility
+        // focus to be moved to the task when the quick switch UI gets shown. The description will
+        // be updated once the task metadata has been loaded - the delay should be very short, and
+        // the content description when task titles are not available still gives some useful
+        // information to the user (the task's position in the list).
+        updateContentDescriptionForTasks(task1, task2);
+
         if (iconUpdateFunction == null) {
             applyIcon(mIcon1, task1);
             applyIcon(mIcon2, task2);
-            setContentDescription(task2 == null
-                    ? task1.titleDescription
-                    : getContext().getString(
-                            R.string.quick_switch_split_task,
-                            task1.titleDescription,
-                            task2.titleDescription));
             return;
         }
+
         iconUpdateFunction.updateIconInBackground(task1, t -> {
             applyIcon(mIcon1, task1);
             if (task2 != null) {
                 return;
             }
-            setContentDescription(task1.titleDescription);
+            updateContentDescriptionForTasks(task1, null);
         });
+
         if (task2 == null) {
             return;
         }
         iconUpdateFunction.updateIconInBackground(task2, t -> {
             applyIcon(mIcon2, task2);
-            setContentDescription(getContext().getString(
-                    R.string.quick_switch_split_task,
-                    task1.titleDescription,
-                    task2.titleDescription));
+            updateContentDescriptionForTasks(task1, task2);
         });
+    }
+
+    /**
+     * Initializes information about the task's position within the parent container context - used
+     * to add position information to the view's content description.
+     * Should be called before associating the view with tasks.
+     *
+     * @param index The view's 0-based index within the parent task container.
+     * @param totalTasks The total number of tasks in the parent task container.
+     */
+    protected void setPositionInformation(int index, int totalTasks) {
+        mIndexInParent = index;
+        mTotalTasksInParent = totalTasks;
     }
 
     protected void setThumbnailsForSplitTasks(
@@ -186,10 +264,10 @@ public class KeyboardQuickSwitchTaskView extends ConstraintLayout {
             return;
         }
 
+        DeviceProfile dp = ActivityContext.lookupContext(getContext()).getDeviceProfile();
+        final boolean isLeftRightSplit = dp.getSysuiProfile().isLeftRightSplit();
 
-        final boolean isLeftRightSplit = !splitBounds.appsStackedVertically;
-        final float leftOrTopTaskPercent = isLeftRightSplit
-                ? splitBounds.leftTaskPercent : splitBounds.topTaskPercent;
+        final float leftOrTopTaskPercent = splitBounds.getLeftTopTaskPercent();
 
         ConstraintLayout.LayoutParams leftTopParams = (ConstraintLayout.LayoutParams)
                 mThumbnailView1.getLayoutParams();
@@ -203,6 +281,8 @@ public class KeyboardQuickSwitchTaskView extends ConstraintLayout {
             leftTopParams.matchConstraintPercentWidth = leftOrTopTaskPercent;
             leftTopParams.leftToLeft = ConstraintLayout.LayoutParams.PARENT_ID;
             leftTopParams.rightToLeft = R.id.thumbnail_2;
+            leftTopParams.topToTop = ConstraintLayout.LayoutParams.UNSET;
+            leftTopParams.bottomToTop = ConstraintLayout.LayoutParams.UNSET;
             mThumbnailView1.setLayoutParams(leftTopParams);
 
             rightBottomParams.width = 0;
@@ -210,6 +290,8 @@ public class KeyboardQuickSwitchTaskView extends ConstraintLayout {
             rightBottomParams.matchConstraintPercentWidth = 1 - leftOrTopTaskPercent;
             rightBottomParams.leftToRight = R.id.thumbnail_1;
             rightBottomParams.rightToRight = ConstraintLayout.LayoutParams.PARENT_ID;
+            rightBottomParams.topToBottom = ConstraintLayout.LayoutParams.UNSET;
+            rightBottomParams.bottomToBottom = ConstraintLayout.LayoutParams.UNSET;
             mThumbnailView2.setLayoutParams(rightBottomParams);
         } else {
             // Set thumbnail view ratio in top bottom split mode.
@@ -218,6 +300,8 @@ public class KeyboardQuickSwitchTaskView extends ConstraintLayout {
             leftTopParams.matchConstraintPercentHeight = leftOrTopTaskPercent;
             leftTopParams.topToTop = ConstraintLayout.LayoutParams.PARENT_ID;
             leftTopParams.bottomToTop = R.id.thumbnail_2;
+            leftTopParams.leftToLeft = ConstraintLayout.LayoutParams.UNSET;
+            leftTopParams.rightToLeft = ConstraintLayout.LayoutParams.UNSET;
             mThumbnailView1.setLayoutParams(leftTopParams);
 
             rightBottomParams.height = 0;
@@ -225,6 +309,8 @@ public class KeyboardQuickSwitchTaskView extends ConstraintLayout {
             rightBottomParams.matchConstraintPercentHeight = 1 - leftOrTopTaskPercent;
             rightBottomParams.topToBottom = R.id.thumbnail_1;
             rightBottomParams.bottomToBottom = ConstraintLayout.LayoutParams.PARENT_ID;
+            rightBottomParams.leftToRight = ConstraintLayout.LayoutParams.UNSET;
+            rightBottomParams.rightToRight = ConstraintLayout.LayoutParams.UNSET;
             mThumbnailView2.setLayoutParams(rightBottomParams);
         }
     }
@@ -271,6 +357,28 @@ public class KeyboardQuickSwitchTaskView extends ConstraintLayout {
         // Use the bitmap directly since the drawable's scale can change
         iconView.setImageDrawable(
                 constantState.newDrawable(getResources(), getContext().getTheme()));
+    }
+
+    /**
+     * Updates the task view's content description to reflect tasks represented by the view.
+     */
+    private void updateContentDescriptionForTasks(@NonNull Task task1, @Nullable Task task2) {
+        String tasksDescription = task1.titleDescription == null || task2 == null
+                ? task1.titleDescription
+                : getContext().getString(
+                        R.string.quick_switch_split_task,
+                        task1.titleDescription,
+                        task2.titleDescription);
+        if (mIndexInParent < 0) {
+            setContentDescription(tasksDescription);
+            return;
+        }
+
+        setContentDescription(
+                getContext().getString(R.string.quick_switch_task_with_position_in_parent,
+                        tasksDescription != null ? tasksDescription : "",
+                        mIndexInParent + 1,
+                        mTotalTasksInParent));
     }
 
     protected interface ThumbnailUpdateFunction {

@@ -16,6 +16,7 @@
 package com.android.quickstep;
 
 import static android.app.ActivityTaskManager.INVALID_TASK_ID;
+import static android.view.Display.DEFAULT_DISPLAY;
 
 import static com.android.launcher3.MotionEventsUtils.isTrackpadFourFingerSwipe;
 import static com.android.launcher3.MotionEventsUtils.isTrackpadThreeFingerSwipe;
@@ -23,21 +24,23 @@ import static com.android.launcher3.logging.StatsLogManager.LAUNCHER_STATE_ALLAP
 import static com.android.launcher3.logging.StatsLogManager.LAUNCHER_STATE_BACKGROUND;
 import static com.android.launcher3.logging.StatsLogManager.LAUNCHER_STATE_HOME;
 import static com.android.launcher3.logging.StatsLogManager.LAUNCHER_STATE_OVERVIEW;
+import static com.android.launcher3.logging.StatsLogManager.LAUNCHER_STATE_UNCHANGED;
 import static com.android.quickstep.MultiStateCallback.DEBUG_STATES;
+import static com.android.quickstep.util.ActiveGestureErrorDetector.GestureEvent.INCORRECT_HOME_GESTURE_REQUEST;
 import static com.android.quickstep.util.ActiveGestureErrorDetector.GestureEvent.SET_END_TARGET_ALL_APPS;
 import static com.android.quickstep.util.ActiveGestureErrorDetector.GestureEvent.SET_END_TARGET_HOME;
 import static com.android.quickstep.util.ActiveGestureErrorDetector.GestureEvent.SET_END_TARGET_NEW_TASK;
 
-import android.app.TaskInfo;
 import android.content.Intent;
 import android.os.SystemClock;
+import android.view.Display;
 import android.view.MotionEvent;
 import android.view.RemoteAnimationTarget;
+import android.window.TransitionInfo;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import com.android.launcher3.Flags;
 import com.android.launcher3.statemanager.BaseState;
 import com.android.launcher3.statemanager.StatefulContainer;
 import com.android.quickstep.TopTaskTracker.CachedTaskInfo;
@@ -45,8 +48,8 @@ import com.android.quickstep.util.ActiveGestureErrorDetector;
 import com.android.quickstep.util.ActiveGestureLog;
 import com.android.quickstep.util.ActiveGestureProtoLogProxy;
 import com.android.quickstep.views.RecentsViewContainer;
+import com.android.quickstep.window.RecentsWindowManager;
 import com.android.systemui.shared.recents.model.ThumbnailData;
-import com.android.wm.shell.shared.GroupedTaskInfo;
 
 import java.io.PrintWriter;
 import java.util.ArrayList;
@@ -63,7 +66,7 @@ import java.util.function.Predicate;
  */
 public class GestureState implements RecentsAnimationCallbacks.RecentsAnimationListener {
 
-    final Predicate<RemoteAnimationTarget> mLastStartedTaskIdPredicate = new Predicate<>() {
+    private final Predicate<RemoteAnimationTarget> mLastStartedTaskIdPredicate = new Predicate<>() {
         @Override
         public boolean test(RemoteAnimationTarget targetCompat) {
             for (int taskId : mLastStartedTaskId) {
@@ -87,7 +90,9 @@ public class GestureState implements RecentsAnimationCallbacks.RecentsAnimationL
 
         LAST_TASK(false, LAUNCHER_STATE_BACKGROUND, true),
 
-        ALL_APPS(true, LAUNCHER_STATE_ALLAPPS, false);
+        ALL_APPS(true, LAUNCHER_STATE_ALLAPPS, false),
+
+        REJECT_HOME(false, LAUNCHER_STATE_UNCHANGED, false);
 
         GestureEndTarget(boolean isLauncher, int containerType,
                 boolean recentsAttachedToAppWindow) {
@@ -159,6 +164,7 @@ public class GestureState implements RecentsAnimationCallbacks.RecentsAnimationL
     private final BaseContainerInterface mContainerInterface;
     private final MultiStateCallback mStateCallback;
     private final int mGestureId;
+    private final int mDisplayId;
 
     public enum TrackpadGestureType {
         NONE,
@@ -188,19 +194,23 @@ public class GestureState implements RecentsAnimationCallbacks.RecentsAnimationL
     /** The time when the swipe up gesture is triggered. */
     private final long mSwipeUpStartTimeMs = SystemClock.uptimeMillis();
 
-    private boolean mHandlingAtomicEvent;
+    private GestureEndTarget mAtomicEndTarget;
     private boolean mIsInExtendedSlopRegion;
+    private boolean mIsTaskbarAlreadyOpen;
+    private boolean mIsTaskbarAllAppsOpen;
 
-    public GestureState(OverviewComponentObserver componentObserver, int gestureId) {
-        mHomeIntent = componentObserver.getHomeIntent();
+    public GestureState(OverviewComponentObserver componentObserver, int displayId, int gestureId) {
+        mDisplayId = displayId;
+        mHomeIntent = componentObserver.getHomeIntent(displayId);
         mOverviewIntent = componentObserver.getOverviewIntent();
-        mContainerInterface = componentObserver.getContainerInterface();
+        mContainerInterface = componentObserver.getContainerInterface(displayId);
         mStateCallback = new MultiStateCallback(
                 STATE_NAMES.toArray(new String[0]), GestureState::getTrackedEventForState);
         mGestureId = gestureId;
     }
 
     public GestureState(GestureState other) {
+        mDisplayId = other.mDisplayId;
         mHomeIntent = other.mHomeIntent;
         mOverviewIntent = other.mOverviewIntent;
         mContainerInterface = other.mContainerInterface;
@@ -211,16 +221,47 @@ public class GestureState implements RecentsAnimationCallbacks.RecentsAnimationL
         mLastAppearedTaskTargets = other.mLastAppearedTaskTargets;
         mPreviouslyAppearedTaskIds = other.mPreviouslyAppearedTaskIds;
         mLastStartedTaskId = other.mLastStartedTaskId;
+        mIsTaskbarAlreadyOpen = other.mIsTaskbarAlreadyOpen;
+        mIsTaskbarAllAppsOpen = other.mIsTaskbarAllAppsOpen;
     }
 
     public GestureState() {
         // Do nothing, only used for initializing the gesture state prior to user unlock
+        mDisplayId = Display.DEFAULT_DISPLAY;
         mHomeIntent = new Intent();
         mOverviewIntent = new Intent();
         mContainerInterface = null;
         mStateCallback = new MultiStateCallback(
                 STATE_NAMES.toArray(new String[0]), GestureState::getTrackedEventForState);
         mGestureId = -1;
+    }
+
+    /**
+     * @return true if the taskbar was already open when the gesture started.
+     */
+    public boolean isTaskbarAlreadyOpen() {
+        return mIsTaskbarAlreadyOpen;
+    }
+
+    /**
+     * Sets whether the taskbar was already open when the gesture started.
+     */
+    public void setTaskbarAlreadyOpen(boolean taskbarAlreadyOpen) {
+        mIsTaskbarAlreadyOpen = taskbarAlreadyOpen;
+    }
+
+    /**
+     * @return true if the taskbar all apps was open when the gesture started.
+     */
+    public boolean isTaskbarAllAppsOpen() {
+        return mIsTaskbarAllAppsOpen;
+    }
+
+    /**
+     * Sets whether the taskbar all apps was open when the gesture started.
+     */
+    public void setTaskbarAllAppsOpen(boolean taskbarAllAppsOpen) {
+        mIsTaskbarAllAppsOpen = taskbarAllAppsOpen;
     }
 
     @Nullable
@@ -233,6 +274,11 @@ public class GestureState implements RecentsAnimationCallbacks.RecentsAnimationL
             return ActiveGestureErrorDetector.GestureEvent.STATE_RECENTS_ANIMATION_CANCELED;
         }
         return null;
+    }
+
+    public static boolean displaySupportsHomeGesture(int displayId) {
+        // The reject home transition runs if home is invoked on a display which lacks a home.
+        return displayId == DEFAULT_DISPLAY;
     }
 
     /**
@@ -286,6 +332,13 @@ public class GestureState implements RecentsAnimationCallbacks.RecentsAnimationL
     }
 
     /**
+     * @return the id for the display this particular gesture was performed on.
+     */
+    public int getDisplayId() {
+        return mDisplayId;
+    }
+
+    /**
      * Sets if the gesture is is from the trackpad, if so, whether 3-finger, or 4-finger
      */
     public void setTrackpadGestureType(TrackpadGestureType trackpadGestureType) {
@@ -312,8 +365,7 @@ public class GestureState implements RecentsAnimationCallbacks.RecentsAnimationL
      */
     public boolean useSyntheticRecentsTransition() {
         return mRunningTask.isHomeTask()
-                && (Flags.enableFallbackOverviewInWindow()
-                        || Flags.enableLauncherOverviewInWindow());
+                && mContainerInterface.getCreatedContainer() instanceof RecentsWindowManager;
     }
 
     /**
@@ -333,13 +385,7 @@ public class GestureState implements RecentsAnimationCallbacks.RecentsAnimationL
             return new int[]{INVALID_TASK_ID, INVALID_TASK_ID};
         } else {
             if (com.android.wm.shell.Flags.enableShellTopTaskTracking()) {
-                if (mRunningTask.getVisibleTasks().isEmpty()) {
-                    return new int[0];
-                }
-                GroupedTaskInfo topRunningTask = mRunningTask.getVisibleTasks().getFirst();
-                List<TaskInfo> groupedTasks = topRunningTask.getTaskInfoList();
-                return groupedTasks.stream().mapToInt(
-                        groupedTask -> groupedTask.taskId).toArray();
+                return mRunningTask.topGroupedTaskIds();
             } else {
                 int cachedTasksSize = mRunningTask.mAllCachedTasks.size();
                 int count = Math.min(cachedTasksSize, getMultipleTasks ? 2 : 1);
@@ -357,7 +403,8 @@ public class GestureState implements RecentsAnimationCallbacks.RecentsAnimationL
      * @return the single top-most running taskId for this gesture
      */
     public int getTopRunningTaskId() {
-        return getRunningTaskIds(false /*getMultipleTasks*/)[0];
+        var taskIds = getRunningTaskIds(/* getMultipleTasks = */ false);
+        return taskIds.length != 0 ? taskIds[0] : INVALID_TASK_ID;
     }
 
     /**
@@ -440,6 +487,14 @@ public class GestureState implements RecentsAnimationCallbacks.RecentsAnimationL
         switch (mEndTarget) {
             case HOME:
                 ActiveGestureLog.INSTANCE.trackEvent(SET_END_TARGET_HOME);
+                if (!displaySupportsHomeGesture(mDisplayId)) {
+                    ActiveGestureLog.INSTANCE.trackEvent(INCORRECT_HOME_GESTURE_REQUEST);
+                }
+                break;
+            case REJECT_HOME:
+                if (displaySupportsHomeGesture(mDisplayId)) {
+                    ActiveGestureLog.INSTANCE.trackEvent(INCORRECT_HOME_GESTURE_REQUEST);
+                }
                 break;
             case NEW_TASK:
                 ActiveGestureLog.INSTANCE.trackEvent(SET_END_TARGET_NEW_TASK);
@@ -461,8 +516,8 @@ public class GestureState implements RecentsAnimationCallbacks.RecentsAnimationL
      * Indicates if the gesture is handling an atomic event like a click and not a
      * user controlled gesture.
      */
-    public void setHandlingAtomicEvent(boolean handlingAtomicEvent) {
-        mHandlingAtomicEvent = handlingAtomicEvent;
+    public void setHandlingAtomicEvent(GestureEndTarget target) {
+        mAtomicEndTarget = target;
     }
 
     /**
@@ -470,7 +525,14 @@ public class GestureState implements RecentsAnimationCallbacks.RecentsAnimationL
      * user controlled gesture.
      */
     public boolean isHandlingAtomicEvent() {
-        return mHandlingAtomicEvent;
+        return mAtomicEndTarget != null;
+    }
+
+    /**
+     * Returns the end target of the atomic event.  If not handling an atomic event, returns null.
+     */
+    public GestureEndTarget getAtomicEndTarget() {
+        return mAtomicEndTarget;
     }
 
     /**
@@ -491,7 +553,7 @@ public class GestureState implements RecentsAnimationCallbacks.RecentsAnimationL
 
     @Override
     public void onRecentsAnimationStart(RecentsAnimationController controller,
-            RecentsAnimationTargets targets) {
+            RecentsAnimationTargets targets, TransitionInfo info) {
         mStateCallback.setState(STATE_RECENTS_ANIMATION_STARTED);
     }
 
@@ -546,12 +608,17 @@ public class GestureState implements RecentsAnimationCallbacks.RecentsAnimationL
         return null;
     }
 
+    Predicate<RemoteAnimationTarget> getLastStartedTaskIdPredicate() {
+        return mLastStartedTaskIdPredicate;
+    }
+
     long getSwipeUpStartTimeMs() {
         return mSwipeUpStartTimeMs;
     }
 
     public void dump(String prefix, PrintWriter pw) {
         pw.println(prefix + "GestureState:");
+        pw.println(prefix + "\tdisplayID=" + mDisplayId);
         pw.println(prefix + "\tgestureID=" + mGestureId);
         pw.println(prefix + "\trunningTask=" + mRunningTask);
         pw.println(prefix + "\tendTarget=" + mEndTarget);

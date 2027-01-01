@@ -49,8 +49,7 @@ public interface BitmapRenderer {
         Picture picture = new Picture();
         renderer.draw(picture.beginRecording(width, height));
         picture.endRecording();
-        Bitmap result = Bitmap.createBitmap(picture);
-        return result != null ? result : createSoftwareBitmap(width, height, renderer);
+        return Bitmap.createBitmap(picture);
     }
 
     /**

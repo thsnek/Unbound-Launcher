@@ -18,10 +18,6 @@ package com.android.launcher3.nonquickstep
 import androidx.test.filters.SmallTest
 import com.android.launcher3.AbstractDeviceProfileTest
 import com.android.launcher3.DeviceProfile
-import com.android.launcher3.Flags
-import com.android.launcher3.InvariantDeviceProfile
-import com.android.launcher3.util.rule.setFlags
-import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
@@ -34,20 +30,11 @@ class DeviceProfileDumpTest : AbstractDeviceProfileTest() {
 
     @Parameterized.Parameter lateinit var instance: TestCase
 
-    @Before
-    fun setUp() {
-        setFlagsRule.setFlags(
-            instance.decoupleDepth,
-            Flags.FLAG_ENABLE_SCALING_REVEAL_HOME_ANIMATION,
-        )
-        setFlagsRule.setFlags(false, Flags.FLAG_ONE_GRID_SPECS)
-    }
-
     @Test
     fun dumpPortraitGesture() {
         initializeDevice(instance.deviceName, isGestureMode = true, isLandscape = false)
-        val dp = getDeviceProfileForGrid(instance.gridName)
-        dp.isTaskbarPresentInApps = instance.isTaskbarPresentInApps
+        val dp = context.appComponent.idp.getDeviceProfile(context)
+        dp.updateIsTaskbarPresentInApps(instance.isTaskbarPresentInApps)
 
         assertDump(dp, instance.filename("Portrait"))
     }
@@ -55,8 +42,8 @@ class DeviceProfileDumpTest : AbstractDeviceProfileTest() {
     @Test
     fun dumpPortrait3Button() {
         initializeDevice(instance.deviceName, isGestureMode = false, isLandscape = false)
-        val dp = getDeviceProfileForGrid(instance.gridName)
-        dp.isTaskbarPresentInApps = instance.isTaskbarPresentInApps
+        val dp = context.appComponent.idp.getDeviceProfile(context)
+        dp.updateIsTaskbarPresentInApps(instance.isTaskbarPresentInApps)
 
         assertDump(dp, instance.filename("Portrait3Button"))
     }
@@ -64,8 +51,8 @@ class DeviceProfileDumpTest : AbstractDeviceProfileTest() {
     @Test
     fun dumpLandscapeGesture() {
         initializeDevice(instance.deviceName, isGestureMode = true, isLandscape = true)
-        val dp = getDeviceProfileForGrid(instance.gridName)
-        dp.isTaskbarPresentInApps = instance.isTaskbarPresentInApps
+        val dp = context.appComponent.idp.getDeviceProfile(context)
+        dp.updateIsTaskbarPresentInApps(instance.isTaskbarPresentInApps)
 
         val testName =
             if (instance.deviceName == "phone") {
@@ -79,8 +66,8 @@ class DeviceProfileDumpTest : AbstractDeviceProfileTest() {
     @Test
     fun dumpLandscape3Button() {
         initializeDevice(instance.deviceName, isGestureMode = false, isLandscape = true)
-        val dp = getDeviceProfileForGrid(instance.gridName)
-        dp.isTaskbarPresentInApps = instance.isTaskbarPresentInApps
+        val dp = context.appComponent.idp.getDeviceProfile(context)
+        dp.updateIsTaskbarPresentInApps(instance.isTaskbarPresentInApps)
 
         val testName =
             if (instance.deviceName == "phone") {
@@ -101,24 +88,23 @@ class DeviceProfileDumpTest : AbstractDeviceProfileTest() {
                     deviceSpecFolded = deviceSpecs["twopanel-phone"]!!,
                     isLandscape = isLandscape,
                     isGestureMode = isGestureMode,
+                    gridName = instance.gridName,
                 )
             "tablet" ->
                 initializeVarsForTablet(
                     deviceSpec = deviceSpec,
                     isLandscape = isLandscape,
                     isGestureMode = isGestureMode,
+                    gridName = instance.gridName,
                 )
             else ->
                 initializeVarsForPhone(
                     deviceSpec = deviceSpec,
                     isVerticalBar = isLandscape,
                     isGestureMode = isGestureMode,
+                    gridName = instance.gridName,
                 )
         }
-    }
-
-    private fun getDeviceProfileForGrid(gridName: String): DeviceProfile {
-        return InvariantDeviceProfile(context, gridName).getDeviceProfile(context)
     }
 
     private fun assertDump(dp: DeviceProfile, filename: String) {
@@ -133,12 +119,6 @@ class DeviceProfileDumpTest : AbstractDeviceProfileTest() {
                 TestCase("phone", gridName = "5_by_5"),
                 TestCase("tablet", gridName = "6_by_5", isTaskbarPresentInApps = true),
                 TestCase("twopanel-tablet", gridName = "4_by_4", isTaskbarPresentInApps = true),
-                TestCase(
-                    "twopanel-tablet",
-                    gridName = "4_by_4",
-                    isTaskbarPresentInApps = true,
-                    decoupleDepth = true,
-                ),
             )
         }
 
@@ -146,7 +126,6 @@ class DeviceProfileDumpTest : AbstractDeviceProfileTest() {
             val deviceName: String,
             val gridName: String,
             val isTaskbarPresentInApps: Boolean = false,
-            val decoupleDepth: Boolean = false,
         ) {
             fun filename(testName: String = ""): String {
                 val device =
@@ -156,13 +135,7 @@ class DeviceProfileDumpTest : AbstractDeviceProfileTest() {
                         "twopanel-phone" -> "twoPanelFolded"
                         else -> "phone"
                     }
-                val depth =
-                    if (decoupleDepth) {
-                        "_decoupleDepth"
-                    } else {
-                        ""
-                    }
-                return "$device$testName$depth"
+                return "$device$testName"
             }
         }
     }

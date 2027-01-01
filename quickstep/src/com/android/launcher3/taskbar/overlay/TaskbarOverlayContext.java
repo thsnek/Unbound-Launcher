@@ -15,24 +15,38 @@
  */
 package com.android.launcher3.taskbar.overlay;
 
+import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
+
+import static com.android.launcher3.Utilities.shouldReduceWorkspaceBlurUsage;
+
 import android.content.Context;
+import android.graphics.Point;
 import android.view.View;
+import android.widget.FrameLayout;
 
 import androidx.annotation.Nullable;
 
 import com.android.launcher3.DeviceProfile;
+import com.android.launcher3.InsettableFrameLayout.LayoutParams;
 import com.android.launcher3.R;
-import com.android.launcher3.dot.DotInfo;
-import com.android.launcher3.model.data.ItemInfo;
 import com.android.launcher3.popup.PopupDataProvider;
 import com.android.launcher3.taskbar.BaseTaskbarContext;
 import com.android.launcher3.taskbar.TaskbarActivityContext;
 import com.android.launcher3.taskbar.TaskbarControllers;
+import com.android.launcher3.taskbar.TaskbarCustomActionsListener;
 import com.android.launcher3.taskbar.TaskbarDragController;
+import com.android.launcher3.taskbar.TaskbarPopupController;
 import com.android.launcher3.taskbar.TaskbarUIController;
 import com.android.launcher3.taskbar.allapps.TaskbarAllAppsContainerView;
 import com.android.launcher3.taskbar.allapps.TaskbarSearchSessionController;
+import com.android.launcher3.taskbar.bubbles.DragToBubbleController;
+import com.android.launcher3.touch.CustomActionsListener;
+import com.android.launcher3.util.NavigationMode;
 import com.android.launcher3.util.SplitConfigurationOptions.SplitSelectSource;
+import com.android.launcher3.util.WindowBlurState;
+import com.android.systemui.shared.system.BlurUtils;
+
+import java.util.Optional;
 
 /**
  * Window context for the taskbar overlays such as All Apps and EDU.
@@ -46,6 +60,9 @@ public class TaskbarOverlayContext extends BaseTaskbarContext {
     private final TaskbarOverlayController mOverlayController;
     private final TaskbarDragController mDragController;
     private final TaskbarOverlayDragLayer mDragLayer;
+    private FrameLayout mBubbleBarDropViewContainer;
+    private final Optional<DragToBubbleController> mDragToBubbleController;
+    private final TaskbarPopupController mPopupController;
 
     private final int mStashedTaskbarHeight;
     private final TaskbarUIController mUiController;
@@ -56,15 +73,31 @@ public class TaskbarOverlayContext extends BaseTaskbarContext {
             Context windowContext,
             TaskbarActivityContext taskbarContext,
             TaskbarControllers controllers) {
-        super(windowContext);
+        super(windowContext, taskbarContext.getDisplayId(), taskbarContext.isPrimaryDisplay());
         mTaskbarContext = taskbarContext;
         mOverlayController = controllers.taskbarOverlayController;
+        mDragToBubbleController = controllers.bubbleControllers.map(c -> c.dragToBubbleController);
+        mPopupController = controllers.taskbarPopupController;
         mDragController = new TaskbarDragController(this);
-        mDragController.init(controllers);
+        // We don't query isDragging from DragController attached to TaskbarOverlayContext. Instead
+        // we only query it from DragController attached to TaskbarControllers. Thus we don't pass
+        // TaskbarUiState to DragController here.
+        mDragController.init(controllers, null);
         mDragLayer = new TaskbarOverlayDragLayer(this);
         mStashedTaskbarHeight = controllers.taskbarStashController.getStashedHeight();
 
+        // Apply the blur or blur fallback style to the current theme.
+        getTheme().applyStyle(R.style.AllAppsBlurStyle, true);
+
         mUiController = controllers.uiController;
+        onViewCreated();
+    }
+
+    /** Called when the controller is destroyed. */
+    @Override
+    public void onDestroy() {
+        super.onDestroy();
+        mDragController.onDestroy();
     }
 
     public @Nullable TaskbarSearchSessionController getSearchSessionController() {
@@ -86,8 +119,7 @@ public class TaskbarOverlayContext extends BaseTaskbarContext {
 
     /** Returns {@code true} if overlay or Taskbar windows are handling a system drag. */
     boolean isAnySystemDragInProgress() {
-        return mDragController.isSystemDragInProgress()
-                || mTaskbarContext.getDragController().isSystemDragInProgress();
+        return mOverlayController.isAnySystemDragInProgress();
     }
 
     @Override
@@ -116,8 +148,9 @@ public class TaskbarOverlayContext extends BaseTaskbarContext {
     }
 
     @Override
-    public boolean isBindingItems() {
-        return mTaskbarContext.isBindingItems();
+    public boolean isAllAppsBackgroundBlurEnabled() {
+        return !shouldReduceWorkspaceBlurUsage(this) && BlurUtils.supportsBlursOnWindows()
+                && WindowBlurState.getInstance(this).getValue();
     }
 
     @Override
@@ -131,8 +164,8 @@ public class TaskbarOverlayContext extends BaseTaskbarContext {
     }
 
     @Override
-    public PopupDataProvider getPopupDataProvider() {
-        return mTaskbarContext.getPopupDataProvider();
+    public CustomActionsListener getAllAppsItemCustomActionsListener() {
+        return new TaskbarCustomActionsListener(this);
     }
 
     @Override
@@ -141,15 +174,56 @@ public class TaskbarOverlayContext extends BaseTaskbarContext {
     }
 
     @Override
-    public DotInfo getDotInfoForItem(ItemInfo info) {
-        return mTaskbarContext.getDotInfoForItem(info);
+    public boolean isTransientTaskbar() {
+        return mTaskbarContext.isTransientTaskbar();
     }
 
     @Override
-    public void onDragStart() {}
+    public boolean isPinnedTaskbar() {
+        return mTaskbarContext.isPinnedTaskbar();
+    }
+
+    @Override
+    public NavigationMode getNavigationMode() {
+        return mTaskbarContext.getNavigationMode();
+    }
+
+    @Override
+    public boolean isInDesktopMode() {
+        return mTaskbarContext.isInDesktopMode();
+    }
+
+    @Override
+    public boolean isTaskbarShowingDesktopTasks() {
+        return mTaskbarContext.isTaskbarShowingDesktopTasks();
+    }
+
+    @Override
+    public boolean showDesktopTaskbarForFreeformDisplay() {
+        return mTaskbarContext.showDesktopTaskbarForFreeformDisplay();
+    }
+
+    @Override
+    public Point getScreenSize() {
+        return mTaskbarContext.getScreenSize();
+    }
+
+    @Override
+    public int getDisplayHeight() {
+        return mTaskbarContext.getDisplayHeight();
+    }
+
+    @Override
+    public void onDragStart() {
+        mDragToBubbleController.ifPresent(c -> {
+            setupBubbleBarDropViewContainer();
+            c.setOverlayContainerView(mBubbleBarDropViewContainer);
+        });
+    }
 
     @Override
     public void onDragEnd() {
+        mDragToBubbleController.ifPresent(c -> c.setOverlayContainerView(null));
         mOverlayController.maybeCloseWindow();
     }
 
@@ -157,6 +231,22 @@ public class TaskbarOverlayContext extends BaseTaskbarContext {
     public void onPopupVisibilityChanged(boolean isVisible) {}
 
     @Override
+    public void showPopupMenuForIcon(View icon) {
+        mPopupController.show(icon);
+    }
+
+    @Override
     public void onSplitScreenMenuButtonClicked() {
+    }
+
+    private void setupBubbleBarDropViewContainer() {
+        if (mDragToBubbleController.isEmpty() || mBubbleBarDropViewContainer != null) {
+            return;
+        }
+        mBubbleBarDropViewContainer = new FrameLayout(this);
+        mDragLayer.addView(mBubbleBarDropViewContainer);
+        LayoutParams lp = new LayoutParams(MATCH_PARENT, MATCH_PARENT);
+        lp.ignoreInsets = true;
+        mBubbleBarDropViewContainer.setLayoutParams(lp);
     }
 }

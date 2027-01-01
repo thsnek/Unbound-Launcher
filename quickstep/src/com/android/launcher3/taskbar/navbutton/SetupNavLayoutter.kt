@@ -17,6 +17,7 @@
 package com.android.launcher3.taskbar.navbutton
 
 import android.content.res.Resources
+import android.os.SystemProperties
 import android.view.Gravity
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -28,18 +29,25 @@ import com.android.launcher3.DeviceProfile
 import com.android.launcher3.R
 import com.android.launcher3.taskbar.TaskbarActivityContext
 
+const val SUW_THEME_SYSTEM_PROPERTY = "setupwizard.theme"
+const val GLIF_EXPRESSIVE_THEME = "glif_expressive"
+const val GLIF_EXPRESSIVE_LIGHT_THEME = "glif_expressive_light"
 const val SQUARE_ASPECT_RATIO_BOTTOM_BOUND = 0.95
 const val SQUARE_ASPECT_RATIO_UPPER_BOUND = 1.05
 
 class SetupNavLayoutter(
     resources: Resources,
-    navButtonsView: NearestTouchFrame,
+    nearestTouchFrame: NearestTouchFrame,
     navButtonContainer: LinearLayout,
     endContextualContainer: ViewGroup,
     startContextualContainer: ViewGroup,
     imeSwitcher: ImageView?,
     a11yButton: ImageView?,
-    space: Space?
+    moreOptionsButton: ImageView?,
+    space: Space?,
+    backButton: ImageView?,
+    homeButton: ImageView?,
+    recentsButton: ImageView?,
 ) :
     AbstractNavButtonLayoutter(
         resources,
@@ -48,51 +56,63 @@ class SetupNavLayoutter(
         startContextualContainer,
         imeSwitcher,
         a11yButton,
-        space
+        moreOptionsButton,
+        space,
+        backButton,
+        homeButton,
+        recentsButton,
     ) {
-    private val mNavButtonsView = navButtonsView
+    // mNearestTouchFrame is a ViewGroup that contains start, end, nav button ViewGroups
+    private val mNearestTouchFrame = nearestTouchFrame
 
     override fun layoutButtons(context: TaskbarActivityContext, isA11yButtonPersistent: Boolean) {
+        val SUWTheme = SystemProperties.get(SUW_THEME_SYSTEM_PROPERTY, "")
+        val expressiveThemeEnabled =
+            SUWTheme == GLIF_EXPRESSIVE_THEME || SUWTheme == GLIF_EXPRESSIVE_LIGHT_THEME
         // Since setup wizard only has back button enabled, it looks strange to be
         // end-aligned, so start-align instead.
         val navButtonsLayoutParams = navButtonContainer.layoutParams as FrameLayout.LayoutParams
-        val navButtonsViewLayoutParams = mNavButtonsView.layoutParams as FrameLayout.LayoutParams
+        val navButtonsOverallViewGroupLayoutParams =
+            mNearestTouchFrame.layoutParams as FrameLayout.LayoutParams
         val deviceProfile: DeviceProfile = context.deviceProfile
 
         navButtonsLayoutParams.marginEnd = 0
-        navButtonsLayoutParams.gravity = Gravity.START
+        navButtonsLayoutParams.gravity = Gravity.START or Gravity.CENTER_VERTICAL
 
         // If SUW is on a large screen device that is landscape (or has a square aspect
         // ratio) the back button has to be placed accordingly
         if (
-            deviceProfile.isTablet && deviceProfile.isLandscape ||
-                (deviceProfile.aspectRatio > SQUARE_ASPECT_RATIO_BOTTOM_BOUND &&
-                    deviceProfile.aspectRatio < SQUARE_ASPECT_RATIO_UPPER_BOUND)
+            deviceProfile.deviceProperties.isLargeScreen &&
+                deviceProfile.deviceProperties.isLandscape ||
+                (deviceProfile.deviceProperties.aspectRatio > SQUARE_ASPECT_RATIO_BOTTOM_BOUND &&
+                    deviceProfile.deviceProperties.aspectRatio < SQUARE_ASPECT_RATIO_UPPER_BOUND)
         ) {
             navButtonsLayoutParams.marginStart =
                 resources.getDimensionPixelSize(R.dimen.taskbar_back_button_suw_start_margin)
         } else {
-            adjustForSetupInPhoneMode(
-                navButtonsLayoutParams,
-                navButtonsViewLayoutParams,
-                deviceProfile
-            )
+            adjustForSetupInPhoneMode(navButtonsOverallViewGroupLayoutParams, deviceProfile)
         }
-        mNavButtonsView.layoutParams = navButtonsViewLayoutParams
+        mNearestTouchFrame.layoutParams = navButtonsOverallViewGroupLayoutParams
         navButtonContainer.layoutParams = navButtonsLayoutParams
 
         endContextualContainer.removeAllViews()
         startContextualContainer.removeAllViews()
 
+        if (expressiveThemeEnabled && !context.isSimpleViewEnabled) {
+            return
+        }
+
+        val contextualButtonWidth =
+            resources.getDimensionPixelSize(R.dimen.taskbar_contextual_button_suw_width)
         val contextualMargin =
             resources.getDimensionPixelSize(R.dimen.taskbar_contextual_button_padding)
         repositionContextualContainer(endContextualContainer, WRAP_CONTENT, 0, 0, Gravity.END)
         repositionContextualContainer(
             startContextualContainer,
-            WRAP_CONTENT,
+            contextualButtonWidth,
             contextualMargin,
             contextualMargin,
-            Gravity.START
+            Gravity.START,
         )
 
         if (imeSwitcher != null) {
@@ -103,5 +123,9 @@ class SetupNavLayoutter(
             endContextualContainer.addView(a11yButton)
             a11yButton.layoutParams = getParamsToCenterView()
         }
+    }
+
+    override fun addThreeButtons() {
+        // No-op
     }
 }

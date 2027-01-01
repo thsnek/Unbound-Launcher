@@ -29,15 +29,14 @@ import androidx.annotation.DrawableRes
 import androidx.core.view.setPadding
 import com.android.launcher3.R
 import com.android.launcher3.Utilities.dpToPx
-import com.android.launcher3.config.FeatureFlags.enableTaskbarPinning
 import com.android.launcher3.taskbar.TaskbarActivityContext
 import com.android.launcher3.taskbar.TaskbarViewCallbacks
-import com.android.launcher3.util.DisplayController
-import com.android.launcher3.util.Executors.MAIN_EXECUTOR
+import com.android.launcher3.util.Executors.getTaskbarUiThread
 import com.android.launcher3.views.ActivityContext
 import com.android.launcher3.views.IconButtonView
 import com.android.quickstep.DeviceConfigWrapper
 import com.android.quickstep.util.ContextualSearchStateManager
+import com.android.wm.shell.Flags
 
 /** Taskbar all apps button container for customizable taskbar. */
 class TaskbarAllAppsButtonContainer
@@ -49,12 +48,19 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0
     private var allAppsTouchTriggered = false
     private var allAppsTouchRunnable: Runnable? = null
     private var allAppsButtonTouchDelayMs: Long = ViewConfiguration.getLongPressTimeout().toLong()
+    private var isTaskbarInMinimalState = false
     private lateinit var taskbarViewCallbacks: TaskbarViewCallbacks
 
     override val spaceNeeded: Int
         get() {
-            return dpToPx(activityContext.taskbarSpecsEvaluator.taskbarIconSize.size.toFloat())
+            return taskbarIconViewSize
         }
+
+    override val taskbarIconViewSize =
+        dpToPx(activityContext.taskbarSpecsEvaluator.taskbarIconTouchSize, activityContext)
+
+    override val taskbarIconViewPadding =
+        dpToPx(activityContext.taskbarSpecsEvaluator.taskbarIconPadding, activityContext)
 
     init {
         contentDescription = context.getString(R.string.all_apps_button_label)
@@ -68,10 +74,10 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0
                 getAllAppsButton(activityContext.taskbarFeatureEvaluator.isTransient)
             )
         backgroundTintList = ColorStateList.valueOf(TRANSPARENT)
+        setPadding(taskbarIconViewPadding)
         setIconDrawable(drawable)
-        if (!DisplayController.isTransientTaskbar(context)) {
-            setPadding(dpToPx(activityContext.taskbarSpecsEvaluator.taskbarIconPadding.toFloat()))
-        }
+        width = spaceNeeded
+        height = spaceNeeded
         setForegroundTint(activityContext.getColor(R.color.all_apps_button_color))
     }
 
@@ -98,14 +104,30 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0
 
     @DrawableRes
     private fun getAllAppsButton(isTransientTaskbar: Boolean): Int {
+        if (Flags.enableGsf()) {
+            return getAllAppsButtonForExpressiveTheme()
+        }
         val shouldSelectTransientIcon =
-            isTransientTaskbar || (enableTaskbarPinning() && !activityContext.isThreeButtonNav)
+            isTransientTaskbar ||
+                activityContext.taskbarFeatureEvaluator.supportsTransitionToTransientTaskbar
         return if (shouldSelectTransientIcon) R.drawable.ic_transient_taskbar_all_apps_search_button
         else R.drawable.ic_taskbar_all_apps_search_button
     }
 
+    @DrawableRes
+    private fun getAllAppsButtonForExpressiveTheme(): Int {
+        return if (isTaskbarInMinimalState) {
+            R.drawable.ic_taskbar_minimal_state_all_apps_search_button_expressive_theme
+        } else {
+            R.drawable.ic_taskbar_all_apps_search_button_expressive_theme
+        }
+    }
+
     @DimenRes
     fun getAllAppsButtonTranslationXOffset(isTransientTaskbar: Boolean): Int {
+        if (Flags.enableGsf()) {
+            return R.dimen.taskbar_all_apps_search_button_translation_x_offset_for_expressive_theme
+        }
         return if (isTransientTaskbar) {
             R.dimen.transient_taskbar_all_apps_button_translation_x_offset
         } else {
@@ -113,11 +135,21 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0
         }
     }
 
+    /** Taskbar minimal state is that taskbar does not host anything other than all apps button. */
+    fun updateTaskbarMinimalState(isInMinimalState: Boolean) {
+        if (isTaskbarInMinimalState != isInMinimalState) {
+            isTaskbarInMinimalState = isInMinimalState
+            setUpIcon()
+        }
+    }
+
     private fun onAllAppsButtonTouch(view: View, ev: MotionEvent): Boolean {
         when (ev.action) {
             MotionEvent.ACTION_DOWN -> {
                 allAppsTouchTriggered = false
-                MAIN_EXECUTOR.handler.postDelayed(allAppsTouchRunnable!!, allAppsButtonTouchDelayMs)
+                getTaskbarUiThread()
+                    .handler
+                    .postDelayed(allAppsTouchRunnable!!, allAppsButtonTouchDelayMs)
             }
             MotionEvent.ACTION_UP,
             MotionEvent.ACTION_CANCEL -> cancelAllAppsButtonTouch()
@@ -126,7 +158,7 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0
     }
 
     private fun cancelAllAppsButtonTouch() {
-        MAIN_EXECUTOR.handler.removeCallbacks(allAppsTouchRunnable!!)
+        getTaskbarUiThread().handler.removeCallbacks(allAppsTouchRunnable!!)
         // ACTION_UP is first triggered, then click listener / long-click listener is triggered on
         // the next frame, so we need to post twice and delay the reset.
         this.post { this.post { allAppsTouchTriggered = false } }
@@ -140,7 +172,10 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0
 
     // Handle long click from Switch Access and Voice Access
     private fun onAllAppsButtonLongClick(view: View): Boolean {
-        if (!MAIN_EXECUTOR.handler.hasCallbacks(allAppsTouchRunnable!!) && !allAppsTouchTriggered) {
+        if (
+            !getTaskbarUiThread().handler.hasCallbacks(allAppsTouchRunnable!!) &&
+                !allAppsTouchTriggered
+        ) {
             taskbarViewCallbacks.triggerAllAppsButtonLongClick()
         }
         return true
