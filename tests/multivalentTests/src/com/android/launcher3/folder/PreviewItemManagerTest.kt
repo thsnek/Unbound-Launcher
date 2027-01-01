@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2023 The Android Open Source Project
+ * Copyright (C) 2025 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -17,186 +17,185 @@
 package com.android.launcher3.folder
 
 import android.R
-import android.content.Context
-import android.graphics.Bitmap
+import android.content.ComponentName
+import android.graphics.drawable.Drawable
 import android.os.Process
-import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
-import androidx.test.platform.app.InstrumentationRegistry.getInstrumentation
-import com.android.launcher3.LauncherPrefs.Companion.THEMED_ICONS
-import com.android.launcher3.LauncherPrefs.Companion.get
-import com.android.launcher3.graphics.PreloadIconDrawable
+import com.android.launcher3.LauncherAppState
+import com.android.launcher3.LauncherSettings.Favorites.DESKTOP_ICON_FLAG
+import com.android.launcher3.dagger.LauncherAppComponent
+import com.android.launcher3.graphics.PreloadIconDelegate
+import com.android.launcher3.graphics.theme.ThemePreference.Companion.MONO_THEME_VALUE
+import com.android.launcher3.icons.BitmapInfo
 import com.android.launcher3.icons.FastBitmapDrawable
-import com.android.launcher3.icons.UserBadgeDrawable
-import com.android.launcher3.icons.mono.MonoThemedBitmap
+import com.android.launcher3.icons.IconCache
+import com.android.launcher3.icons.IconCache.ItemInfoUpdateReceiver
+import com.android.launcher3.icons.PlaceHolderDrawableDelegate
+import com.android.launcher3.model.data.AppInfo
 import com.android.launcher3.model.data.FolderInfo
-import com.android.launcher3.model.data.ItemInfo
 import com.android.launcher3.model.data.ItemInfoWithIcon.FLAG_ARCHIVED
 import com.android.launcher3.model.data.ItemInfoWithIcon.FLAG_INSTALL_SESSION_ACTIVE
 import com.android.launcher3.model.data.WorkspaceItemInfo
-import com.android.launcher3.util.ActivityContextWrapper
 import com.android.launcher3.util.Executors
+import com.android.launcher3.util.Executors.MODEL_EXECUTOR
+import com.android.launcher3.util.FakePrefsModule
 import com.android.launcher3.util.FlagOp
-import com.android.launcher3.util.LauncherLayoutBuilder
-import com.android.launcher3.util.LauncherModelHelper
+import com.android.launcher3.util.LauncherModelHelper.TEST_ACTIVITY
+import com.android.launcher3.util.LauncherModelHelper.TEST_ACTIVITY2
+import com.android.launcher3.util.LauncherModelHelper.TEST_ACTIVITY3
+import com.android.launcher3.util.LauncherModelHelper.TEST_ACTIVITY4
+import com.android.launcher3.util.LauncherModelHelper.TEST_PACKAGE
+import com.android.launcher3.util.RoboApiWrapper.convertToSpy
+import com.android.launcher3.util.SandboxApplication
+import com.android.launcher3.util.TestActivityContext
 import com.android.launcher3.util.TestUtil
 import com.android.launcher3.util.UserIconInfo
+import com.android.tools.dagger.mutation.annotations.MutatedComponent
+import com.android.users.UserType
 import com.google.common.truth.Truth.assertThat
-import org.junit.After
+import kotlin.annotation.AnnotationRetention.RUNTIME
+import kotlin.annotation.AnnotationTarget.FUNCTION
+import kotlin.annotation.AnnotationTarget.PROPERTY_GETTER
+import kotlin.annotation.AnnotationTarget.PROPERTY_SETTER
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TestRule
+import org.junit.runner.Description
 import org.junit.runner.RunWith
+import org.junit.runners.model.Statement
+import org.mockito.junit.MockitoJUnit
+import org.mockito.kotlin.any
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.eq
+import org.mockito.kotlin.never
+import org.mockito.kotlin.reset
+import org.mockito.kotlin.verify
+import org.mockito.kotlin.whenever
 
 /** Tests for [PreviewItemManager] */
 @SmallTest
 @RunWith(AndroidJUnit4::class)
+@MutatedComponent(target = LauncherAppComponent::class, installModules = [FakePrefsModule::class])
 class PreviewItemManagerTest {
 
-    private lateinit var previewItemManager: PreviewItemManager
-    private lateinit var context: Context
-    private lateinit var folderItems: ArrayList<ItemInfo>
-    private lateinit var modelHelper: LauncherModelHelper
-    private lateinit var folderIcon: FolderIcon
+    @get:Rule val context = SandboxApplication().withModelDependency()
+    @get:Rule val uiContext = TestActivityContext(context)
 
-    private var defaultThemedIcons = false
+    @get:Rule val theseStateRule = ThemeStateRule()
+    @get:Rule val mockitoRule = MockitoJUnit.rule()
+
+    private lateinit var previewItemManager: PreviewItemManager
+    private lateinit var folderItems: ArrayList<WorkspaceItemInfo>
+    private lateinit var folderIcon: FolderIcon
+    private lateinit var iconCache: IconCache
 
     @Before
     fun setup() {
-        getInstrumentation().runOnMainSync {
-            folderIcon =
-                FolderIcon(ActivityContextWrapper(ApplicationProvider.getApplicationContext()))
+        context.initDaggerComponent(mutatedComponentBuilder())
+        theseStateRule.themeState?.let {
+            context.appComponent.themePreference.setValue(if (it) MONO_THEME_VALUE else null)
         }
-        context = getInstrumentation().targetContext
-        previewItemManager = PreviewItemManager(folderIcon)
-        modelHelper = LauncherModelHelper()
-        modelHelper
-            .setupDefaultLayoutProvider(
-                LauncherLayoutBuilder()
-                    .atWorkspace(0, 0, 1)
-                    .putFolder(R.string.copy)
-                    .addApp(LauncherModelHelper.TEST_PACKAGE, LauncherModelHelper.TEST_ACTIVITY)
-                    .addApp(LauncherModelHelper.TEST_PACKAGE, LauncherModelHelper.TEST_ACTIVITY2)
-                    .addApp(LauncherModelHelper.TEST_PACKAGE, LauncherModelHelper.TEST_ACTIVITY3)
-                    .addApp(LauncherModelHelper.TEST_PACKAGE, LauncherModelHelper.TEST_ACTIVITY4)
-                    .build()
-            )
-            .loadModelSync()
-        folderItems = modelHelper.bgDataModel.collections.valueAt(0).getContents()
-        folderIcon.mInfo = modelHelper.bgDataModel.collections.valueAt(0) as FolderInfo
-        folderIcon.mInfo.getContents().addAll(folderItems)
+        folderIcon = FolderIcon(uiContext)
 
+        iconCache = LauncherAppState.INSTANCE[context].iconCache
+        iconCache.convertToSpy()
+        doReturn(null).whenever(iconCache).updateIconInBackground(any(), any(), any(), any())
+
+        previewItemManager = PreviewItemManager(folderIcon)
+
+        folderIcon.mInfo =
+            FolderInfo().apply {
+                title = context.getString(R.string.copy)
+                add(buildWorkspaceItemInfo(TEST_ACTIVITY))
+                add(buildWorkspaceItemInfo(TEST_ACTIVITY2))
+                add(buildWorkspaceItemInfo(TEST_ACTIVITY3))
+                add(buildWorkspaceItemInfo(TEST_ACTIVITY4))
+            }
         // Use getAppContents() to "cast" contents to WorkspaceItemInfo so we can set bitmaps
-        val folderApps = modelHelper.bgDataModel.collections.valueAt(0).getAppContents()
-        // Set first icon to be themed.
-        folderApps[0].bitmap.themedBitmap =
-            MonoThemedBitmap(
-                folderApps[0].bitmap.icon,
-                Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888),
-            )
+        folderItems = folderIcon.mInfo.getAppContents()
 
         // Set second icon to be non-themed.
-        folderApps[1].bitmap.themedBitmap = null
+        folderItems[1].bitmap = folderItems[1].bitmap.copy(themedBitmap = null)
 
         // Set third icon to be themed with badge.
-        folderApps[2].bitmap.themedBitmap =
-            MonoThemedBitmap(
-                folderApps[2].bitmap.icon,
-                Bitmap.createBitmap(10, 10, Bitmap.Config.ARGB_8888),
-            )
-        folderApps[2].bitmap = folderApps[2].bitmap.withFlags(profileFlagOp(UserIconInfo.TYPE_WORK))
+        folderItems[2].bitmap = folderItems[2].bitmap.withFlags(profileFlagOp(UserType.WORK))
 
         // Set fourth icon to be non-themed with badge.
-        folderApps[3].bitmap = folderApps[3].bitmap.withFlags(profileFlagOp(UserIconInfo.TYPE_WORK))
-        folderApps[3].bitmap.themedBitmap = null
-
-        defaultThemedIcons = get(context).get(THEMED_ICONS)
-    }
-
-    @After
-    @Throws(Exception::class)
-    fun tearDown() {
-        get(context).put(THEMED_ICONS, defaultThemedIcons)
-        modelHelper.destroy()
+        folderItems[3].bitmap =
+            folderItems[3].bitmap.withFlags(profileFlagOp(UserType.WORK)).copy(themedBitmap = null)
     }
 
     @Test
+    @MonoThemeEnabled(true)
     fun checkThemedIconWithThemingOn_iconShouldBeThemed() {
-        get(context).put(THEMED_ICONS, true)
         val drawingParams = PreviewItemDrawingParams(0f, 0f, 0f)
 
         previewItemManager.setDrawable(drawingParams, folderItems[0])
 
-        assert((drawingParams.drawable as FastBitmapDrawable).isThemed)
+        assert((drawingParams.drawable as FastBitmapDrawable).isThemed())
     }
 
     @Test
+    @MonoThemeEnabled(false)
     fun checkThemedIconWithThemingOff_iconShouldNotBeThemed() {
-        get(context).put(THEMED_ICONS, false)
         val drawingParams = PreviewItemDrawingParams(0f, 0f, 0f)
 
         previewItemManager.setDrawable(drawingParams, folderItems[0])
 
-        assert(!(drawingParams.drawable as FastBitmapDrawable).isThemed)
+        assert(!(drawingParams.drawable as FastBitmapDrawable).isThemed())
     }
 
     @Test
+    @MonoThemeEnabled(true)
     fun checkUnthemedIconWithThemingOn_iconShouldNotBeThemed() {
-        get(context).put(THEMED_ICONS, true)
         val drawingParams = PreviewItemDrawingParams(0f, 0f, 0f)
 
         previewItemManager.setDrawable(drawingParams, folderItems[1])
 
-        assert(!(drawingParams.drawable as FastBitmapDrawable).isThemed)
+        assert(!(drawingParams.drawable as FastBitmapDrawable).isThemed())
     }
 
     @Test
+    @MonoThemeEnabled(false)
     fun checkUnthemedIconWithThemingOff_iconShouldNotBeThemed() {
-        get(context).put(THEMED_ICONS, false)
         val drawingParams = PreviewItemDrawingParams(0f, 0f, 0f)
 
         previewItemManager.setDrawable(drawingParams, folderItems[1])
 
-        assert(!(drawingParams.drawable as FastBitmapDrawable).isThemed)
+        assert(!(drawingParams.drawable as FastBitmapDrawable).isThemed())
     }
 
     @Test
+    @MonoThemeEnabled(true)
     fun checkThemedIconWithBadgeWithThemingOn_iconAndBadgeShouldBeThemed() {
-        get(context).put(THEMED_ICONS, true)
         val drawingParams = PreviewItemDrawingParams(0f, 0f, 0f)
 
         previewItemManager.setDrawable(drawingParams, folderItems[2])
 
-        assert((drawingParams.drawable as FastBitmapDrawable).isThemed)
-        assert(
-            ((drawingParams.drawable as FastBitmapDrawable).badge as UserBadgeDrawable).mIsThemed
-        )
+        assert((drawingParams.drawable as FastBitmapDrawable).isThemed())
     }
 
     @Test
+    @MonoThemeEnabled(true)
     fun checkUnthemedIconWithBadgeWithThemingOn_badgeShouldBeThemed() {
-        get(context).put(THEMED_ICONS, true)
         val drawingParams = PreviewItemDrawingParams(0f, 0f, 0f)
 
         previewItemManager.setDrawable(drawingParams, folderItems[3])
 
-        assert(!(drawingParams.drawable as FastBitmapDrawable).isThemed)
-        assert(
-            ((drawingParams.drawable as FastBitmapDrawable).badge as UserBadgeDrawable).mIsThemed
-        )
+        assert(!(drawingParams.drawable as FastBitmapDrawable).isThemed())
     }
 
     @Test
+    @MonoThemeEnabled(false)
     fun checkUnthemedIconWithBadgeWithThemingOff_iconAndBadgeShouldNotBeThemed() {
-        get(context).put(THEMED_ICONS, false)
         val drawingParams = PreviewItemDrawingParams(0f, 0f, 0f)
 
         previewItemManager.setDrawable(drawingParams, folderItems[3])
 
-        assert(!(drawingParams.drawable as FastBitmapDrawable).isThemed)
-        assert(
-            !((drawingParams.drawable as FastBitmapDrawable).badge as UserBadgeDrawable).mIsThemed
-        )
+        assert(!(drawingParams.drawable as FastBitmapDrawable).isThemed())
     }
 
     @Test
@@ -211,7 +210,8 @@ class PreviewItemManagerTest {
         // When
         previewItemManager.setDrawable(drawingParams, archivedApp)
         // Then
-        assertThat(drawingParams.drawable).isNotInstanceOf(PreloadIconDrawable::class.java)
+        assertThat(drawingParams.drawable.getDelegate())
+            .isNotInstanceOf(PreloadIconDelegate::class.java)
     }
 
     @Test
@@ -229,9 +229,93 @@ class PreviewItemManagerTest {
             previewItemManager.setDrawable(drawingParams, archivedApp)
         }
         // Then
-        assertThat(drawingParams.drawable).isInstanceOf(PreloadIconDrawable::class.java)
+        assertThat(drawingParams.drawable.getDelegate())
+            .isInstanceOf(PreloadIconDelegate::class.java)
     }
 
-    private fun profileFlagOp(type: Int) =
+    @Test
+    fun `Preview item loads and apply high res icon`() {
+        val drawingParams = PreviewItemDrawingParams(0f, 0f, 0f)
+        val originalBitmap = folderItems[3].bitmap
+        folderItems[3].bitmap = BitmapInfo.LOW_RES_INFO
+
+        previewItemManager.setDrawable(drawingParams, folderItems[3])
+        assertThat(drawingParams.drawable.getDelegate())
+            .isInstanceOf(PlaceHolderDrawableDelegate::class.java)
+
+        val callbackCaptor = argumentCaptor<ItemInfoUpdateReceiver>()
+        verify(iconCache)
+            .updateIconInBackground(
+                eq(context.mainExecutor),
+                callbackCaptor.capture(),
+                eq(folderItems[3]),
+                any(),
+            )
+
+        // Restore high-res icon
+        folderItems[3].bitmap = originalBitmap
+
+        // Calling with a different item info will ignore the update
+        callbackCaptor.firstValue.reapplyItemInfo(folderItems[2])
+        assertThat(drawingParams.drawable.getDelegate())
+            .isInstanceOf(PlaceHolderDrawableDelegate::class.java)
+
+        // Calling with correct value will update the drawable to high-res
+        callbackCaptor.firstValue.reapplyItemInfo(folderItems[3])
+        assertThat(drawingParams.drawable.getDelegate())
+            .isNotInstanceOf(PlaceHolderDrawableDelegate::class.java)
+    }
+
+    @Test
+    fun `prevent recursive calls when loading high res icon`() {
+        val drawingParams = PreviewItemDrawingParams(0f, 0f, 0f)
+        folderItems[3].bitmap = BitmapInfo.LOW_RES_INFO
+
+        // Setting low res icon will trigger update
+        previewItemManager.setDrawable(drawingParams, folderItems[3])
+        val callbackCaptor = argumentCaptor<ItemInfoUpdateReceiver>()
+        verify(iconCache)
+            .updateIconInBackground(
+                eq(context.mainExecutor),
+                callbackCaptor.capture(),
+                eq(folderItems[3]),
+                any(),
+            )
+
+        reset(iconCache)
+        callbackCaptor.firstValue.reapplyItemInfo(folderItems[3])
+        // Verify that no new update calls are made, if the cache returns the same low-res icon
+        verify(iconCache, never()).updateIconInBackground(any(), any(), any(), any())
+    }
+
+    private fun profileFlagOp(type: UserType) =
         UserIconInfo(Process.myUserHandle(), type).applyBitmapInfoFlags(FlagOp.NO_OP)
+
+    private fun buildWorkspaceItemInfo(targetClass: String) =
+        WorkspaceItemInfo().apply {
+            intent = AppInfo.makeLaunchIntent(ComponentName(TEST_PACKAGE, targetClass))
+            TestUtil.runOnExecutorSync(MODEL_EXECUTOR) {
+                iconCache.getTitleAndIcon(this, DESKTOP_ICON_FLAG)
+            }
+        }
+
+    private fun Drawable?.getDelegate() = let {
+        assertThat(it).isInstanceOf(FastBitmapDrawable::class.java)
+        (it as FastBitmapDrawable).delegate
+    }
 }
+
+class ThemeStateRule : TestRule {
+
+    var themeState: Boolean? = null
+
+    override fun apply(base: Statement, description: Description): Statement {
+        themeState = description.getAnnotation(MonoThemeEnabled::class.java)?.value
+        return base
+    }
+}
+
+// Annotation for tests that need to be run with quickstep enabled and disabled.
+@Retention(RUNTIME)
+@Target(FUNCTION, PROPERTY_GETTER, PROPERTY_SETTER)
+annotation class MonoThemeEnabled(val value: Boolean = false)

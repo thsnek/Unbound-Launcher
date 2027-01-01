@@ -51,6 +51,12 @@
     <uses-permission android:name="${applicationId}.permission.READ_SETTINGS" />
     <uses-permission android:name="${applicationId}.permission.WRITE_SETTINGS" />
 
+    <permission
+        android:name="${applicationId}.permission.START_WIDGET_PICKER_ACTIVITY"
+        android:protectionLevel="signature" />
+
+    <uses-permission android:name="${applicationId}.permission.START_WIDGET_PICKER_ACTIVITY" />
+
     <application
         android:theme="@style/AppTheme"
         android:backupAgent="com.android.launcher3.LauncherBackupAgent"
@@ -119,7 +125,7 @@
 
         <!-- Grid and themed icon options provider -->
         <provider
-            android:name="com.android.launcher3.graphics.GridCustomizationsProvider"
+            android:name="com.android.launcher3.graphics.LauncherCustomizationProvider"
             android:authorities="${applicationId}.grid_control"
             android:exported="true"
             android:writePermission="${applicationId}.permission.WRITE_SETTINGS"
@@ -186,6 +192,7 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <action android:name="android.intent.action.SHOW_WORK_APPS" />
+                <action android:name="android.intent.action.ALL_APPS" />
                 <category android:name="android.intent.category.HOME" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.MONKEY" />
@@ -197,6 +204,21 @@
             <meta-data
                 android:name="com.android.launcher3.themedicon.option"
                 android:value="${applicationId}.grid_control" />
+        </activity>
+
+        <activity
+            android:name="com.android.launcher3.widgetpicker.WidgetPickerActivity"
+            android:theme="@style/WidgetPickerActivityTheme"
+            android:excludeFromRecents="true"
+            android:autoRemoveFromRecents="true"
+            android:launchMode="singleTop"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
+            android:permission="${applicationId}.permission.START_WIDGET_PICKER_ACTIVITY">
+            <intent-filter>
+                <action android:name="android.intent.action.PICK" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
 
         <!-- Direct launch entry point for post-install open and default launcher setup -->

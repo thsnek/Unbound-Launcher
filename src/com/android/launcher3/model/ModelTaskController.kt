@@ -16,27 +16,34 @@
 
 package com.android.launcher3.model
 
-import com.android.launcher3.LauncherAppState
+import android.content.Context
 import com.android.launcher3.LauncherModel
 import com.android.launcher3.LauncherModel.CallbackTask
 import com.android.launcher3.celllayout.CellPosMapper
+import com.android.launcher3.dagger.ApplicationContext
+import com.android.launcher3.icons.IconCache
 import com.android.launcher3.model.BgDataModel.FixedContainerItems
+import com.android.launcher3.model.BgDataModel.ModificationSource.ModelTask
+import com.android.launcher3.model.data.AppInfo
 import com.android.launcher3.model.data.ItemInfo
-import com.android.launcher3.model.data.WorkspaceItemInfo
-import com.android.launcher3.util.PackageUserKey
+import com.android.launcher3.util.Executors.MAIN_EXECUTOR
 import com.android.launcher3.widget.model.WidgetsListBaseEntriesBuilder
-import java.util.Objects
-import java.util.concurrent.Executor
 import java.util.function.Predicate
+import javax.inject.Inject
 
 /** Class with utility methods and properties for running a LauncherModel Task */
-class ModelTaskController(
-    val app: LauncherAppState,
+class ModelTaskController
+@Inject
+constructor(
+    @ApplicationContext val context: Context,
+    val iconCache: IconCache,
     val dataModel: BgDataModel,
     val allAppsList: AllAppsList,
-    private val model: LauncherModel,
-    private val uiExecutor: Executor,
+    val model: LauncherModel,
+    val modelWriterFactory: ModelWriterFactory,
 ) {
+
+    private val uiExecutor = MAIN_EXECUTOR
 
     /** Schedules a {@param task} to be executed on the current callbacks. */
     fun scheduleCallbackTask(task: CallbackTask) {
@@ -49,49 +56,33 @@ class ModelTaskController(
      * Updates from model task, do not deal with icon position in hotseat. Also no need to verify
      * changes as the ModelTasks always push the changes to callbacks
      */
-    fun getModelWriter() = model.getWriter(false /* verifyChanges */, CellPosMapper.DEFAULT, null)
+    fun getModelWriter(): IModelWriter =
+        modelWriterFactory.create(
+            verifyChanges = false,
+            CellPosMapper.DEFAULT,
+            modificationSource = ModelTask,
+            // TODO: (b/455016031) - Remove owner from ModelWriter
+            owner = null,
+        )
 
-    fun bindUpdatedWorkspaceItems(allUpdates: List<WorkspaceItemInfo>) {
+    fun bindUpdatedWorkspaceItems(allUpdates: Collection<ItemInfo>) {
         // Bind workspace items
-        val workspaceUpdates =
-            allUpdates.filter { info -> info.id != ItemInfo.NO_ID }
+        val workspaceUpdates = allUpdates.filter { it.id != ItemInfo.NO_ID }.toSet()
         if (workspaceUpdates.isNotEmpty()) {
-            scheduleCallbackTask { it.bindWorkspaceItemsChanged(workspaceUpdates) }
+            scheduleCallbackTask { it.bindItemsUpdated(workspaceUpdates) }
         }
-
-        // Bind extra items if any
-        allUpdates
-            .stream()
-            .mapToInt { info: WorkspaceItemInfo -> info.container }
-            .distinct()
-            .mapToObj { dataModel.extraItems.get(it) }
-            .filter { Objects.nonNull(it) }
-            .forEach { bindExtraContainerItems(it) }
     }
 
     fun bindExtraContainerItems(item: FixedContainerItems) {
         scheduleCallbackTask { it.bindExtraContainerItems(item) }
     }
 
-    fun bindDeepShortcuts(dataModel: BgDataModel) {
-        val shortcutMapCopy = HashMap(dataModel.deepShortcutMap)
-        scheduleCallbackTask { it.bindDeepShortcutMap(shortcutMapCopy) }
-    }
-
     fun bindUpdatedWidgets(dataModel: BgDataModel) {
-        val widgetsByPackageItem = dataModel.widgetsModel.widgetsByPackageItem
-        val allWidgets = WidgetsListBaseEntriesBuilder(app.context).build(widgetsByPackageItem)
-
-        val defaultWidgetsFilter = dataModel.widgetsModel.defaultWidgetsFilter
-        val defaultWidgets =
-            if (defaultWidgetsFilter != null) {
-                WidgetsListBaseEntriesBuilder(app.context)
-                    .build(widgetsByPackageItem, defaultWidgetsFilter)
-            } else {
-                emptyList()
-            }
-
-        scheduleCallbackTask { it.bindAllWidgets(allWidgets, defaultWidgets) }
+        val allWidgets =
+            WidgetsListBaseEntriesBuilder(context)
+                .build(dataModel.widgetsModel.widgetsByPackageItemForPicker)
+        dataModel.notifyWidgetsUpdate(allWidgets)
+        scheduleCallbackTask { it.bindAllWidgets(allWidgets) }
     }
 
     fun deleteAndBindComponentsRemoved(matcher: Predicate<ItemInfo?>, reason: String?) {
@@ -103,14 +94,19 @@ class ModelTaskController(
 
     fun bindApplicationsIfNeeded() {
         if (allAppsList.getAndResetChangeFlag()) {
-            val apps = allAppsList.copyData()
-            val flags = allAppsList.flags
-            val packageUserKeyToUidMap =
-                apps.associateBy(
-                    keySelector = { PackageUserKey(it.componentName!!.packageName, it.user) },
-                    valueTransform = { it.uid },
-                )
-            scheduleCallbackTask { it.bindAllApplications(apps, flags, packageUserKeyToUidMap) }
+            // shallow copy
+            val data = allAppsList.immutableData
+            scheduleCallbackTask {
+                it.bindAllApplications(data.apps, data.flags, data.packageUserKeyToUidMap)
+            }
+        }
+    }
+
+    fun bindIncrementalUpdates(updatedAppInfos: List<AppInfo>) {
+        if (updatedAppInfos.isNotEmpty()) {
+            updatedAppInfos.forEach { info ->
+                scheduleCallbackTask { it.bindIncrementalDownloadProgressUpdated(info) }
+            }
         }
     }
 }

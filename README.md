@@ -1,11 +1,11 @@
 <p><img src="assets/readme-header.svg" width="100%" alt="Unbound Core · Android 12+ · Beta" /></p>
 
-**Unbound Core** is a standalone port of Trebuchet, the default launcher in LineageOS 22.2. It runs on Android 12 and newer without root or a custom ROM.
+**Unbound Core** is a standalone port of Trebuchet, the default launcher in LineageOS 24.0. It runs on Android 12 and newer without root or a custom ROM.
 
 Core keeps Trebuchet’s home screen, app drawer and settings intact. The main changes let it run outside LineageOS and receive updates directly from GitHub.
 
 <p align="center">
-  <a href="https://github.com/thsnek/Unbound-Launcher/releases/tag/core-v0.1.1"><img src="assets/get-core.svg" width="46%" alt="Download Unbound Core" /></a>
+  <a href="https://github.com/thsnek/Unbound-Launcher/releases/tag/core-v0.2.0"><img src="assets/get-core.svg" width="46%" alt="Download Unbound Core" /></a>
   &nbsp;
   <a href="https://github.com/thsnek/Unbound-Launcher/releases/latest"><img src="assets/get-unbound.svg" width="46%" alt="Download Unbound" /></a>
 </p>
@@ -28,7 +28,7 @@ The two editions have separate package names and update independently, so you ca
 
 ## Install Unbound Core
 
-1. Open [Unbound Core 0.1.1](https://github.com/thsnek/Unbound-Launcher/releases/tag/core-v0.1.1) and download `Unbound-Core-0.1.1-2.apk` under **Assets**.
+1. Open [Unbound Core 0.2.0](https://github.com/thsnek/Unbound-Launcher/releases/tag/core-v0.2.0) and download `Unbound-Core-0.2.0-3.apk` under **Assets**.
 2. Install the APK and open **Unbound Core**.
 3. Tap **Set as default launcher** and choose **Unbound Core**.
 
@@ -41,7 +41,9 @@ For updates, go to **Home settings → About → Check for updates**. Each editi
 <details>
 <summary>Build Unbound Core from source</summary>
 
-Core is based on LineageOS 22.2 Trebuchet (`893f247c`). The package name is `app.unbound.core`.
+Core uses [LineageOS 24.0 Launcher3](https://github.com/LineageOS/android_packages_apps_Launcher3/tree/09d6825267129355be19677e3caf513ba3e7b3ef) and standalone adapters for [SystemUI](https://github.com/LineageOS/android_frameworks_base/tree/da3dae73c9fd16b1f056d952d5b937db4945b9e4/packages/SystemUI). The package name is `app.unbound.core`.
+
+Build with JDK 21, Android SDK Platform 36 and Build Tools 35.0.0. The minimum Android version is 12 (API 31).
 
 To run the tests and build a debug APK, use
 
@@ -60,4 +62,4 @@ For signed release builds, set `UNBOUND_CORE_KEYSTORE`, `UNBOUND_CORE_STORE_PASS
 ## License and credits
 
 - Licensed under the [Apache License 2.0](LICENSE).
-- Built on Trebuchet from [LineageOS 22.2](https://lineageos.org/) (`lineage-22.2`) and Launcher3 / IconLoaderLib / SystemUI from the [Android Open Source Project](https://source.android.com/).
+- Built on Trebuchet from [LineageOS 24.0](https://lineageos.org/) (`lineage-24.0`) and Launcher3 / IconLoaderLib / SystemUI from the [Android Open Source Project](https://source.android.com/).

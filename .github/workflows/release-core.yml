@@ -21,11 +21,11 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Install Build Tools 35.0.0 and Platform 35
+      - name: Install Build Tools 35.0.0 and Platform 36
         run: |
           SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-          "$SDKMANAGER" "build-tools;35.0.0" "platforms;android-35"
+          "$SDKMANAGER" "build-tools;35.0.0" "platforms;android-36"
 
       - name: Decode signing keystore
         env:
@@ -50,7 +50,15 @@ jobs:
           VERSION_CODE=$(sed -nE "s/.*versionCode ([0-9]+).*/\1/p" build.gradle | head -n 1)
           APK_NAME="Unbound-Core-${VERSION_NAME}-${VERSION_CODE}.apk"
           cp build/outputs/apk/release/UnboundCore-release.apk "${RUNNER_TEMP}/${APK_NAME}"
-          "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --verbose --print-certs "${RUNNER_TEMP}/${APK_NAME}"
+          test "${GITHUB_REF_NAME}" = "core-v${VERSION_NAME}"
+          TOOLS="${ANDROID_HOME}/build-tools/35.0.0"
+          APK="${RUNNER_TEMP}/${APK_NAME}"
+          "$TOOLS/apksigner" verify --verbose --print-certs "$APK" > "${RUNNER_TEMP}/core-cert.txt"
+          CERT=$(awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}' "${RUNNER_TEMP}/core-cert.txt")
+          test "${CERT,,}" = "eb6aeccc239c5100a2c4482d46265686c23afcf0b7dcaf2bd4fb57a2dd9671ad"
+          "$TOOLS/aapt" dump badging "$APK" > "${RUNNER_TEMP}/core-info.txt"
+          grep -F "package: name='app.unbound.core' versionCode='${VERSION_CODE}' versionName='${VERSION_NAME}'" "${RUNNER_TEMP}/core-info.txt"
+          grep -Fx "sdkVersion:'31'" "${RUNNER_TEMP}/core-info.txt"
           APK_SHA=$(sha256sum "${RUNNER_TEMP}/${APK_NAME}" | awk '{print $1}')
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
           echo "apk_path=${RUNNER_TEMP}/${APK_NAME}" >> "$GITHUB_OUTPUT"
@@ -69,15 +77,14 @@ jobs:
           VERSION_CODE: ${{ steps.pkg.outputs.version_code }}
         run: |
           NOTES=$(cat <<EOF
-          Standalone, minimal edition of Unbound based directly on upstream LineageOS 22.2 Trebuchet (\`893f247c\`).
+          Unbound Core is a standalone build of LineageOS 24.0 Trebuchet for Android 12 and newer.
 
-          ### Highlights
-          - **Package ID:** \`app.unbound.core\` (coexists side by side with regular Unbound \`app.unbound.launcher\`)
+          ### Changes
+          $(awk '/^## / { if (++section == 2) exit } section == 1 && /^- /' CHANGELOG.md)
+
+          ### Package
+          - **Package ID:** \`app.unbound.core\`
           - **Version:** \`${VERSION_NAME}\` (\`versionCode ${VERSION_CODE}\`)
-          - **Upstream base:** LineageOS 22.2 / Android 15 (supports Android 12+)
-          - Unified Material 3 dynamic theme colors across Settings, About, Licenses, and Hidden & Protected apps
-          - Fast app-drawer search and in-memory icon caching
-          - Native Material About page with independent Core updater (\`core-v*\`)
 
           ### Verification
           - **APK:** \`${APK_NAME}\`

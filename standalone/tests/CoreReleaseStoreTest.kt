@@ -10,6 +10,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CoreReleaseStoreTest {
+    @Test
+    fun android12CanUpgradeFromCore011AlongsideFull030() {
+        val releases = JSONArray()
+            .put(releaseJson("v0.3.0", "Unbound-0.3.0-10.apk"))
+            .put(releaseJson("core-v0.2.0", "Unbound-Core-0.2.0-3.apk"))
+            .put(releaseJson("core-v0.1.1", "Unbound-Core-0.1.1-2.apk"))
+        val update = requireNotNull(latestCoreRelease(releases, 31))
+        assertEquals(3L, update.code)
+        assertEquals("0.2.0", update.version)
+    }
+
     private val validSha = "sha256:" + "a".repeat(64)
 
     private fun releaseJson(

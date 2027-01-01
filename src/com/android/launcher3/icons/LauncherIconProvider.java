@@ -16,28 +16,29 @@
 package com.android.launcher3.icons;
 
 import android.content.Context;
-import android.content.pm.ApplicationInfo;
 import android.content.res.Resources;
 import android.content.res.XmlResourceParser;
 import android.text.TextUtils;
 import android.util.ArrayMap;
 import android.util.Log;
 
-import androidx.annotation.NonNull;
-
 import com.android.launcher3.R;
 import com.android.launcher3.config.FeatureFlags;
-import com.android.launcher3.util.ApiWrapper;
-import com.android.launcher3.util.Themes;
+import com.android.launcher3.dagger.ApplicationContext;
+import com.android.launcher3.dagger.LauncherAppSingleton;
+import com.android.launcher3.graphics.ThemeManager;
 
 import org.xmlpull.v1.XmlPullParser;
 
 import java.util.Collections;
 import java.util.Map;
 
+import javax.inject.Inject;
+
 /**
  * Extension of {@link IconProvider} with support for overriding theme icons
  */
+@LauncherAppSingleton
 public class LauncherIconProvider extends IconProvider {
 
     private static final String TAG_ICON = "icon";
@@ -48,20 +49,16 @@ public class LauncherIconProvider extends IconProvider {
     private static final Map<String, ThemeData> DISABLED_MAP = Collections.emptyMap();
 
     private Map<String, ThemeData> mThemedIconMap;
-    private boolean mSupportsIconTheme;
 
-    public LauncherIconProvider(Context context) {
+    protected final ThemeManager mThemeManager;
+
+    @Inject
+    public LauncherIconProvider(
+            @ApplicationContext Context context,
+            ThemeManager themeManager) {
         super(context);
-        setIconThemeSupported(Themes.isThemedIconEnabled(context));
-    }
-
-    /**
-     * Enables or disables icon theme support
-     */
-    public void setIconThemeSupported(boolean isSupported) {
-        mSupportsIconTheme = isSupported;
-        mThemedIconMap = isSupported && FeatureFlags.USE_LOCAL_ICON_OVERRIDES.get()
-                ? null : DISABLED_MAP;
+        mThemeManager = themeManager;
+        mThemedIconMap = FeatureFlags.USE_LOCAL_ICON_OVERRIDES.get() ? null : DISABLED_MAP;
     }
 
     @Override
@@ -70,13 +67,11 @@ public class LauncherIconProvider extends IconProvider {
     }
 
     @Override
-    public String getSystemIconState() {
-        return super.getSystemIconState() + (mSupportsIconTheme ? ",with-theme" : ",no-theme");
-    }
-
-    @Override
-    protected String getApplicationInfoHash(@NonNull ApplicationInfo appInfo) {
-        return ApiWrapper.INSTANCE.get(mContext).getApplicationInfoHash(appInfo);
+    public void updateSystemState() {
+        super.updateSystemState();
+        mSystemState = mSystemState.withTheme(
+                mThemeManager.getIconState().getThemeCode(),
+                mThemeManager.getIconState().isCircle());
     }
 
     private Map<String, ThemeData> getThemedIconMap() {

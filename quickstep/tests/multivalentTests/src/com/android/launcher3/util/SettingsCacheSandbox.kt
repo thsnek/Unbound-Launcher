@@ -19,29 +19,32 @@ package com.android.launcher3.util
 import android.net.Uri
 import org.mockito.kotlin.any
 import org.mockito.kotlin.doAnswer
+import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.mock
 
-/**
- * Provides a sandboxed [SettingsCache] for testing.
- *
- * Note that listeners registered to [cache] will never be invoked.
- */
+/** Provides [SettingsCache] sandboxed from system settings for testing. */
 class SettingsCacheSandbox {
     private val values = mutableMapOf<Uri, Int>()
 
-    /** Fake cache that delegates [SettingsCache.getValue] to [values]. */
+    val listenable = MutableListenableRef(false)
+
+    /**
+     * Fake cache that delegates:
+     * - [SettingsCache.getValue] to [values]
+     * - [SettingsCache.mListenerMap] to [MutableListenableRef]
+     */
     val cache =
         mock<SettingsCache> {
-            on { getValue(any<Uri>()) } doAnswer { mock.getValue(it.getArgument(0), 1) }
-            on { getValue(any<Uri>(), any<Int>()) } doAnswer
-                {
-                    values.getOrDefault(it.getArgument(0), it.getArgument(1)) == 1
-                }
+            on { getValue(any<Uri>()) } doAnswer { values.getOrDefault(it.getArgument(0), 0) == 1 }
+
+            on { getListenableRef(any<Uri>()) } doReturn listenable
         }
 
     operator fun get(key: Uri): Int? = values[key]
 
     operator fun set(key: Uri, value: Int) {
+        if (value == values[key]) return
         values[key] = value
+        listenable.dispatchValue(value == 1)
     }
 }

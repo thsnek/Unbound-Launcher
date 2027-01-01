@@ -17,12 +17,14 @@ package com.android.quickstep;
 
 import android.content.Context;
 import android.content.pm.PackageManager;
+import android.graphics.ImageDecoder;
 import android.os.Looper;
 import android.os.Trace;
 import android.os.UserManager;
 import android.util.Log;
-import android.graphics.ImageDecoder;
+import android.view.SurfaceControl;
 import android.view.ThreadedRenderer;
+import android.view.ViewRootImpl;
 
 import com.android.launcher3.BuildConfig;
 import com.android.launcher3.MainProcessInitializer;
@@ -32,16 +34,23 @@ import com.android.systemui.shared.system.InteractionJankMonitorWrapper;
 
 import java.util.Set;
 
+import javax.inject.Inject;
+
 @SuppressWarnings("unused")
 public class QuickstepProcessInitializer extends MainProcessInitializer {
 
     private static final String TAG = "QuickstepProcessInitializer";
-    private static final int SETUP_DELAY_MILLIS = 5000;
 
-    public QuickstepProcessInitializer(Context context) {
-        // Fake call to create an instance of InteractionJankMonitor to avoid binder calls during
-        // its initialization during transitions.
-        InteractionJankMonitorWrapper.cancel(-1);
+    @Inject
+    public QuickstepProcessInitializer() {
+        try {
+            // Fake call to create an instance of InteractionJankMonitor to avoid binder calls
+            // during its initialization during transitions.
+            InteractionJankMonitorWrapper.cancel(-1);
+        } catch (Throwable t) {
+            Log.w(TAG, "InteractionJankMonitor.cancel failed. This call is not critical"
+                    + " but this failure can affect performance testing", t);
+        }
     }
 
     @Override
@@ -70,12 +79,33 @@ public class QuickstepProcessInitializer extends MainProcessInitializer {
         Looper.getMainLooper().setTraceTag(Trace.TRACE_TAG_APP);
 
         if (BuildConfig.IS_STUDIO_BUILD) {
-            BinderTracker.startTracking(call ->  Log.e("BinderCall",
-                    call.descriptor + " called on main thread under " + call.activeTrace
-                            + " stackTrace: " + call.stackTrace));
+            Set<String> allowedTargets = Set.of(
+                    "android.view.IWindowManager",
+                    "android.app.IActivityManager",
+                    "android.app.IActivityTaskManager",
+                    "android.app.IActivityClientController",
+                    "android.hardware.input.IInputManager",
+                    "android.content.IContentService",
+                    "android.hardware.display.IDisplayManager",
+                    "android.app.IUiModeManager",
+                    "android.app.trust.ITrustManager",
+                    "android.content.IContentProvider",
+                    "com.android.internal.appwidget.IAppWidgetService",
+                    "android.content.pm.IPackageManager",
+                    " android.view.accessibility.IAccessibilityManager"
+            );
+            BinderTracker.startTracking(call -> {
+                if (!allowedTargets.contains(call.descriptor)) {
+                    Log.e("BinderCall",
+                            call.descriptor + " called on main thread under " + call.activeTrace
+                                    + " stackTrace: " + call.stackTrace);
+                }
+            });
         }
 
         QuickstepProtoLogGroup.initProtoLog();
+        SurfaceControl.setDebugUsageAfterRelease(true);
+        ViewRootImpl.setDebugWrongThreadInit(true);
 
         setupImageDecoder(context);
     }

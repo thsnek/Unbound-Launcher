@@ -17,43 +17,62 @@ package com.android.quickstep
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
+import android.annotation.ElapsedRealtimeLong
 import android.content.Intent
 import android.graphics.PointF
-import android.os.SystemClock
 import android.os.Trace
 import android.util.Log
+import android.view.Display.DEFAULT_DISPLAY
 import android.view.KeyEvent
 import android.view.View
+import android.window.TransitionInfo
 import androidx.annotation.BinderThread
 import androidx.annotation.UiThread
 import androidx.annotation.VisibleForTesting
+import com.android.app.displaylib.DisplayRepository
+import com.android.app.displaylib.PerDisplayRepository
+import com.android.app.tracing.traceSection
 import com.android.internal.jank.Cuj
-import com.android.launcher3.Flags.enableLargeDesktopWindowingTile
-import com.android.launcher3.Flags.enableOverviewCommandHelperTimeout
-import com.android.launcher3.PagedView
+import com.android.internal.util.LatencyTracker
+import com.android.launcher3.DeviceProfile
+import com.android.launcher3.anim.AnimatorListeners
 import com.android.launcher3.logger.LauncherAtom
 import com.android.launcher3.logging.StatsLogManager
 import com.android.launcher3.logging.StatsLogManager.LauncherEvent.LAUNCHER_OVERVIEW_SHOW_OVERVIEW_FROM_3_BUTTON
 import com.android.launcher3.logging.StatsLogManager.LauncherEvent.LAUNCHER_OVERVIEW_SHOW_OVERVIEW_FROM_KEYBOARD_QUICK_SWITCH
-import com.android.launcher3.logging.StatsLogManager.LauncherEvent.LAUNCHER_OVERVIEW_SHOW_OVERVIEW_FROM_KEYBOARD_SHORTCUT
-import com.android.launcher3.util.Executors
+import com.android.launcher3.taskbar.TaskbarInteractor
+import com.android.launcher3.taskbar.TaskbarManager
+import com.android.launcher3.util.OverviewCommandHelperProtoLogProxy
 import com.android.launcher3.util.RunnableList
+import com.android.launcher3.util.TraceHelper
 import com.android.launcher3.util.coroutines.DispatcherProvider
-import com.android.launcher3.util.coroutines.ProductionDispatchers
+import com.android.quickstep.GestureState.GestureEndTarget
+import com.android.quickstep.GestureState.displaySupportsHomeGesture
 import com.android.quickstep.OverviewCommandHelper.CommandInfo.CommandStatus
-import com.android.quickstep.OverviewCommandHelper.CommandType.HIDE
+import com.android.quickstep.OverviewCommandHelper.CommandType.HIDE_ALT_TAB
 import com.android.quickstep.OverviewCommandHelper.CommandType.HOME
-import com.android.quickstep.OverviewCommandHelper.CommandType.KEYBOARD_INPUT
-import com.android.quickstep.OverviewCommandHelper.CommandType.SHOW
+import com.android.quickstep.OverviewCommandHelper.CommandType.SHOW_ALT_TAB
 import com.android.quickstep.OverviewCommandHelper.CommandType.TOGGLE
+import com.android.quickstep.OverviewCommandHelper.CommandType.TOGGLE_OVERVIEW_PREVIOUS
+import com.android.quickstep.OverviewCommandHelper.CommandType.TOGGLE_WITH_FOCUS
+import com.android.quickstep.dagger.SysUIConnectionSingleton
+import com.android.quickstep.fallback.RecentsState
+import com.android.quickstep.fallback.toRecentsState
 import com.android.quickstep.util.ActiveGestureLog
 import com.android.quickstep.util.ActiveGestureProtoLogProxy
+import com.android.quickstep.views.DesktopTaskView
+import com.android.quickstep.views.KeyboardFocusTask
 import com.android.quickstep.views.RecentsView
 import com.android.quickstep.views.TaskView
+import com.android.quickstep.window.RecentsWindowManager
 import com.android.systemui.shared.recents.model.ThumbnailData
 import com.android.systemui.shared.system.InteractionJankMonitorWrapper
+import com.android.wm.shell.Flags.enableShellTopTaskTracking
 import java.io.PrintWriter
 import java.util.concurrent.ConcurrentLinkedDeque
+import java.util.concurrent.TimeUnit
+import javax.inject.Inject
+import javax.inject.Provider
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -63,16 +82,22 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
 
 /** Helper class to handle various atomic commands for switching between Overview. */
+@SysUIConnectionSingleton
 class OverviewCommandHelper
-@JvmOverloads
+@Inject
 constructor(
-    private val touchInteractionService: TouchInteractionService,
+    private val touchInteractionHandler: Provider<TouchInteractionHandler>,
     private val overviewComponentObserver: OverviewComponentObserver,
-    private val taskAnimationManager: TaskAnimationManager,
-    private val dispatcherProvider: DispatcherProvider = ProductionDispatchers,
+    private val dispatcherProvider: DispatcherProvider,
+    private val displayRepository: DisplayRepository,
+    private val taskbarManager: TaskbarManager,
+    private val taskAnimationManagerRepository: PerDisplayRepository<TaskAnimationManager>,
+    @ElapsedRealtimeLong private val elapsedRealtime: () -> Long,
     private val systemUiProxy: SystemUiProxy,
+    private val latencyTracker: LatencyTracker,
 ) {
-    private val coroutineScope = CoroutineScope(SupervisorJob() + dispatcherProvider.background)
+    private val coroutineScope =
+        CoroutineScope(SupervisorJob() + dispatcherProvider.lightweightBackground)
 
     private val commandQueue = ConcurrentLinkedDeque<CommandInfo>()
 
@@ -81,49 +106,88 @@ constructor(
      * not lose the focus across multiple calls of [OverviewCommandHelper.executeCommand] for the
      * same command
      */
-    private var keyboardTaskFocusIndex = -1
+    private var keyboardFocusTask: KeyboardFocusTask = KeyboardFocusTask.Unfocused
 
-    private val containerInterface: BaseContainerInterface<*, *>
-        get() = overviewComponentObserver.containerInterface
+    private val lastToggleInfo = mutableMapOf<Int, ToggleInfo>()
 
-    private val visibleRecentsView: RecentsView<*, *>?
-        get() = containerInterface.getVisibleRecentsView<RecentsView<*, *>>()
+    private fun getContainerInterface(displayId: Int) =
+        overviewComponentObserver.getContainerInterface(displayId)
+
+    private fun getVisibleRecentsView(displayId: Int) =
+        getContainerInterface(displayId)?.getVisibleRecentsView<RecentsView<*, *>>()
 
     /**
      * Adds a command to be executed next, after all pending tasks are completed. Max commands that
      * can be queued is [.MAX_QUEUE_SIZE]. Requests after reaching that limit will be silently
      * dropped.
+     *
+     * @param type The type of the command
+     * @param displayId The display to run the command on
      */
     @BinderThread
-    fun addCommand(type: CommandType): CommandInfo? {
+    @JvmOverloads
+    fun addCommand(
+        type: CommandType,
+        displayId: Int = DEFAULT_DISPLAY,
+        isLastOfBatch: Boolean = true,
+    ): CommandInfo? {
         if (commandQueue.size >= MAX_QUEUE_SIZE) {
-            Log.d(TAG, "command not added: $type - queue is full ($commandQueue).")
+            OverviewCommandHelperProtoLogProxy.logCommandQueueFull(type, commandQueue)
             return null
         }
 
-        val command = CommandInfo(type)
+        val command =
+            CommandInfo(
+                type,
+                displayId = displayId,
+                createTime = elapsedRealtime(),
+                isLastOfBatch = isLastOfBatch,
+                statusChangedCallback = this::onCommandStatusChanged,
+            )
         commandQueue.add(command)
-        Log.d(TAG, "command added: $command")
+        OverviewCommandHelperProtoLogProxy.logCommandAdded(command)
 
         if (commandQueue.size == 1) {
-            Log.d(TAG, "execute: $command - queue size: ${commandQueue.size}")
-            if (enableOverviewCommandHelperTimeout()) {
-                coroutineScope.launch(dispatcherProvider.main) { processNextCommand() }
-            } else {
-                Executors.MAIN_EXECUTOR.execute { processNextCommand() }
-            }
+            OverviewCommandHelperProtoLogProxy.logCommandExecuted(command, commandQueue.size)
+            coroutineScope.launch(dispatcherProvider.main) { processNextCommand() }
         } else {
-            Log.d(TAG, "not executed: $command - queue size: ${commandQueue.size}")
+            OverviewCommandHelperProtoLogProxy.logCommandNotExecuted(command, commandQueue.size)
         }
 
         return command
     }
 
-    fun canStartHomeSafely(): Boolean = commandQueue.isEmpty() || commandQueue.first().type == HOME
+    @BinderThread
+    fun addCommandsForDisplays(type: CommandType, displayIds: IntArray): CommandInfo? {
+        if (displayIds.isEmpty()) return null
+        var lastCommand: CommandInfo? = null
+        displayIds.forEachIndexed({ i, displayId ->
+            lastCommand = addCommand(type, displayId, i == displayIds.size - 1)
+        })
+        return lastCommand
+    }
+
+    @BinderThread
+    fun addCommandsForAllDisplays(type: CommandType) =
+        addCommandsForDisplays(type, displayRepository.displayIds.value.toIntArray())
+
+    @BinderThread
+    fun addCommandsForDisplaysExcept(type: CommandType, excludedDisplayId: Int) =
+        addCommandsForDisplays(
+            type,
+            displayRepository.displayIds.value
+                .filter { displayId -> displayId != excludedDisplayId }
+                .toIntArray(),
+        )
+
+    fun canStartHomeSafely(): Boolean =
+        commandQueue.isEmpty() ||
+            commandQueue.first().type == HOME ||
+            commandQueue.first().type == TOGGLE_OVERVIEW_PREVIOUS
 
     /** Clear pending or completed commands from the queue */
     fun clearPendingCommands() {
-        Log.d(TAG, "clearing pending commands: $commandQueue")
+        OverviewCommandHelperProtoLogProxy.logClearPendingCommands(commandQueue)
         commandQueue.removeAll { it.status != CommandStatus.PROCESSING }
     }
 
@@ -133,35 +197,27 @@ constructor(
      * completion (returns false).
      */
     @UiThread
-    private fun processNextCommand() {
-        val command: CommandInfo =
-            commandQueue.firstOrNull()
-                ?: run {
-                    Log.d(TAG, "no pending commands to be executed.")
-                    return
-                }
-
-        command.status = CommandStatus.PROCESSING
-        Log.d(TAG, "executing command: $command")
-
-        if (enableOverviewCommandHelperTimeout()) {
-            coroutineScope.launch(dispatcherProvider.main) {
-                withTimeout(QUEUE_WAIT_DURATION_IN_MS) {
-                    executeCommandSuspended(command)
-                    ensureActive()
-                    onCommandFinished(command)
-                }
+    private fun processNextCommand(): Unit =
+        traceSection("OverviewCommandHelper.processNextCommand") {
+            val command: CommandInfo? = commandQueue.firstOrNull()
+            if (command == null) {
+                OverviewCommandHelperProtoLogProxy.logNoPendingCommands()
+                return@traceSection
             }
-        } else {
-            val result = executeCommand(command, onCallbackResult = { onCommandFinished(command) })
-            Log.d(TAG, "command executed: $command with result: $result")
-            if (result) {
-                onCommandFinished(command)
-            } else {
-                Log.d(TAG, "waiting for command callback: $command")
+
+            command.status = CommandStatus.PROCESSING
+            OverviewCommandHelperProtoLogProxy.logExecutingCommand(command)
+
+            coroutineScope.launch(dispatcherProvider.main) {
+                traceSection("OverviewCommandHelper.executeCommandWithTimeout") {
+                    withTimeout(QUEUE_WAIT_DURATION_IN_MS) {
+                        executeCommandSuspended(command)
+                        ensureActive()
+                        onCommandFinished(command)
+                    }
+                }
             }
         }
-    }
 
     /**
      * Executes the task and returns true if next task can be executed. If false, then the next task
@@ -169,8 +225,8 @@ constructor(
      */
     @VisibleForTesting
     fun executeCommand(command: CommandInfo, onCallbackResult: () -> Unit): Boolean {
-        val recentsView = visibleRecentsView
-        Log.d(TAG, "executeCommand: $command - visibleRecentsView: $recentsView")
+        val recentsView = getVisibleRecentsView(command.displayId)
+        OverviewCommandHelperProtoLogProxy.logExecutingCommand(command, recentsView)
         return if (recentsView != null) {
             executeWhenRecentsIsVisible(command, recentsView, onCallbackResult)
         } else {
@@ -185,11 +241,14 @@ constructor(
     private suspend fun executeCommandSuspended(command: CommandInfo) =
         suspendCancellableCoroutine { continuation ->
             fun processResult(isCompleted: Boolean) {
-                Log.d(TAG, "command executed: $command with result: $isCompleted")
+                OverviewCommandHelperProtoLogProxy.logExecutedCommandWithResult(
+                    command,
+                    isCompleted,
+                )
                 if (isCompleted) {
                     continuation.resume(Unit)
                 } else {
-                    Log.d(TAG, "waiting for command callback: $command")
+                    OverviewCommandHelperProtoLogProxy.logWaitingForCommandCallback(command)
                 }
             }
 
@@ -205,50 +264,106 @@ constructor(
         onCallbackResult: () -> Unit,
     ): Boolean =
         when (command.type) {
-            SHOW -> true // already visible
-            KEYBOARD_INPUT,
-            HIDE -> {
+            SHOW_ALT_TAB,
+            HIDE_ALT_TAB -> {
                 if (recentsView.isHandlingTouch) {
                     true
                 } else {
-                    keyboardTaskFocusIndex = PagedView.INVALID_PAGE
+                    keyboardFocusTask = KeyboardFocusTask.Unfocused
                     val currentPage = recentsView.nextPage
                     val taskView = recentsView.getTaskViewAt(currentPage)
                     launchTask(recentsView, taskView, command, onCallbackResult)
                 }
             }
+
             TOGGLE -> {
-                launchTask(
-                    recentsView,
-                    getNextToggledTaskView(recentsView),
-                    command,
-                    onCallbackResult,
-                )
+                val recentsState = recentsView.getStateManager().state.toRecentsState()
+                if (recentsState == RecentsState.MODAL_TASK) {
+                    val recentsViewContainer =
+                        getContainerInterface(command.displayId)?.getCreatedContainer()
+                    if (recentsViewContainer != null) {
+                        val listener =
+                            AnimatorListeners.forEndCallback(Runnable { onCallbackResult() })
+                        recentsViewContainer.goToRecentsState(RecentsState.DEFAULT, true, listener)
+                        false
+                    } else {
+                        true
+                    }
+                } else {
+                    val runningTaskId = recentsView.runningTaskView?.taskIdSet
+                    launchTask(
+                        recentsView,
+                        getNextToggledTaskView(recentsView, command.displayId),
+                        command,
+                    ) {
+                        if (runningTaskId != null) {
+                            lastToggleInfo[command.displayId] =
+                                ToggleInfo(command.createTime, runningTaskId)
+                        }
+                        onCallbackResult()
+                    }
+                }
+            }
+            TOGGLE_OVERVIEW_PREVIOUS -> {
+                val taskView = recentsView.runningTaskView
+                if (taskView != null) {
+                    launchTask(recentsView, taskView, command, onCallbackResult)
+                } else {
+                    recentsView.startHome()
+                    true
+                }
+            }
+            TOGGLE_WITH_FOCUS -> {
+                val focusedTask = recentsView.taskViews.firstOrNull { it.isFocused || it.isHovered }
+                focusedTask?.let {
+                    return launchTask(recentsView, it, command, onCallbackResult)
+                }
+                val selectedDesktopTask =
+                    recentsView.taskViews
+                        .filterIsInstance<DesktopTaskView>()
+                        .firstNotNullOfOrNull { desktopTaskView ->
+                            desktopTaskView.selectedTaskId?.let { selectedTaskId ->
+                                desktopTaskView to selectedTaskId
+                            }
+                        }
+                selectedDesktopTask?.let { (desktopTaskView, selectedTaskId) ->
+                    return launchTaskWithDesktopController(
+                        recentsView,
+                        desktopTaskView,
+                        selectedTaskId,
+                        command,
+                        onCallbackResult,
+                    )
+                }
+                launchTask(recentsView, recentsView.currentPageTaskView, command, onCallbackResult)
             }
             HOME -> {
-                recentsView.startHome()
-                true
+                if (displaySupportsHomeGesture(command.displayId)) {
+                    recentsView.startHome { onCallbackResult() }
+                    false
+                } else {
+                    // TODO: b/378443899 - Add animation for reject home transition.
+                    true
+                }
             }
         }
 
-    private fun getNextToggledTaskView(recentsView: RecentsView<*, *>): TaskView? {
-        // When running task view is null we return last large taskView - typically focusView when
-        // grid only is not enabled else last desktop task view.
-        return if (recentsView.runningTaskView == null) {
-            recentsView.lastLargeTaskView ?: recentsView.getTaskViewAt(0)
-        } else {
+    private fun getNextToggledTaskView(recentsView: RecentsView<*, *>, displayId: Int): TaskView? {
+        val lastToggleInfo = lastToggleInfo[displayId]
+        val lastToggleTaskView =
             if (
-                enableLargeDesktopWindowingTile() &&
-                    recentsView.getTaskViewCount() == recentsView.largeTilesCount &&
-                    recentsView.runningTaskView === recentsView.lastLargeTaskView
+                lastToggleInfo != null &&
+                    elapsedRealtime() - lastToggleInfo.createTime < TOGGLE_PREVIOUS_TIMEOUT_MS
             ) {
-                // Enables the toggle when only large tiles are in recents view.
-                // We return previous because unlike small tiles, large tiles are always
-                // on the right hand side.
-                recentsView.previousTaskView ?: recentsView.runningTaskView
-            } else {
-                recentsView.nextTaskView ?: recentsView.runningTaskView
-            }
+                recentsView.getTaskViewByTaskIds(lastToggleInfo.taskIds.toIntArray())
+            } else null
+        val runningTaskView = recentsView.runningTaskView
+        return when {
+            runningTaskView == null ->
+                recentsView.firstNonDesktopTaskView ?: recentsView.lastDesktopTaskView
+            lastToggleTaskView != null && lastToggleTaskView != runningTaskView ->
+                lastToggleTaskView
+            else -> recentsView.nextTaskView ?: recentsView.previousTaskView ?: runningTaskView
         }
     }
 
@@ -263,101 +378,227 @@ constructor(
             taskView.isEndQuickSwitchCuj = true
             callbackList = taskView.launchWithAnimation()
         }
+        return handleLaunchResult(callbackList, recents, command, onCallbackResult)
+    }
 
-        if (callbackList != null) {
+    private fun launchTaskWithDesktopController(
+        recents: RecentsView<*, *>,
+        taskView: DesktopTaskView,
+        taskIdToReorderToFront: Int,
+        command: CommandInfo,
+        onCallbackResult: () -> Unit,
+    ): Boolean {
+        val callbackList: RunnableList? =
+            taskView.launchTaskWithDesktopController(true, taskIdToReorderToFront)
+        return handleLaunchResult(callbackList, recents, command, onCallbackResult)
+    }
+
+    private fun handleLaunchResult(
+        callbackList: RunnableList?,
+        recents: RecentsView<*, *>,
+        command: CommandInfo,
+        onCallbackResult: () -> Unit,
+    ): Boolean {
+        return if (callbackList != null) {
             callbackList.add {
-                Log.d(TAG, "launching task callback: $command")
+                OverviewCommandHelperProtoLogProxy.logLaunchingTaskCallback(command)
                 onCallbackResult()
             }
-            Log.d(TAG, "launching task - waiting for callback: $command")
-            return false
+            OverviewCommandHelperProtoLogProxy.logLaunchingTaskWaitingForCallback(command)
+            false
         } else {
             recents.startHome()
-            return true
+            true
         }
     }
 
+    // Returns false if callbacks should be awaited, true otherwise.
     private fun executeWhenRecentsIsNotVisible(
         command: CommandInfo,
         onCallbackResult: () -> Unit,
     ): Boolean {
+        val containerInterface = getContainerInterface(command.displayId) ?: return true
         val recentsViewContainer = containerInterface.getCreatedContainer()
-        val recentsView: RecentsView<*, *>? = recentsViewContainer?.getOverviewPanel()
         val deviceProfile = recentsViewContainer?.getDeviceProfile()
-        val uiController = containerInterface.getTaskbarController()
-        val allowQuickSwitch =
-            uiController != null &&
-                deviceProfile != null &&
-                (deviceProfile.isTablet || deviceProfile.isTwoPanels)
+        val taskbarInteractor: TaskbarInteractor? =
+            if (
+                command.displayId != DEFAULT_DISPLAY &&
+                    recentsViewContainer !is RecentsWindowManager
+            ) {
+                // When recentsViewContainer is not RecentsWindowManager, get TaskbarUiController
+                // from TaskbarManager as a workaround.
+                taskbarManager.getTaskbarInteractor(command.displayId)
+            } else {
+                containerInterface.getTaskbarInteractor()
+            }
+
+        val taskAnimationManager = taskAnimationManagerRepository[command.displayId]
+        if (taskAnimationManager == null) {
+            Log.e(TAG, "No TaskAnimationManager found for display ${command.displayId}")
+            ActiveGestureProtoLogProxy.logOnTaskAnimationManagerNotAvailable(command.displayId)
+            return false
+        }
+        // Make sure the recents view is available if the recents window hasn't been created yet
+        (recentsViewContainer as? RecentsWindowManager)?.createWindowView()
+
+        val recentsView: RecentsView<*, *>? = recentsViewContainer?.getOverviewPanel()
 
         when (command.type) {
-            HIDE -> {
-                if (!allowQuickSwitch) return true
-                keyboardTaskFocusIndex = uiController!!.launchFocusedTask()
-                if (keyboardTaskFocusIndex == -1) return true
+            HIDE_ALT_TAB -> {
+                if (
+                    taskbarInteractor == null ||
+                        !shouldShowAltTabKqs(deviceProfile, command.displayId)
+                ) {
+                    return true
+                }
+                val focusedTaskIds =
+                    try {
+                        taskbarInteractor.launchFocusedTask().get()
+                    } catch (e: Exception) {
+                        null
+                    }
+                keyboardFocusTask =
+                    if (focusedTaskIds == null) KeyboardFocusTask.Unfocused
+                    else KeyboardFocusTask.TaskViewWithIds(focusedTaskIds)
+
+                if (keyboardFocusTask is KeyboardFocusTask.Unfocused) return true
             }
-            KEYBOARD_INPUT ->
-                if (allowQuickSwitch) {
-                    uiController!!.openQuickSwitchView()
+
+            SHOW_ALT_TAB ->
+                if (
+                    taskbarInteractor != null &&
+                        shouldShowAltTabKqs(deviceProfile, command.displayId)
+                ) {
+                    taskbarInteractor.openQuickSwitchView()
                     return true
                 } else {
-                    keyboardTaskFocusIndex = 0
+                    keyboardFocusTask = KeyboardFocusTask.CurrentPageTaskView
                 }
+
             HOME -> {
-                ActiveGestureProtoLogProxy.logExecuteHomeCommand()
-                systemUiProxy.onKeyEvent(KeyEvent.KEYCODE_HOME)
-                return true
+                if (displaySupportsHomeGesture(command.displayId)) {
+                    // Although IActivityTaskManager$Stub$Proxy.startActivity is a slow binder
+                    // call, we should still call it on main thread because launcher is waiting
+                    // for ActivityTaskManager to resume it. Also calling startActivity() on bg
+                    // thread could potentially delay resuming launcher. See b/348668521 for
+                    // more details.
+                    systemUiProxy.onKeyEvent(KeyEvent.KEYCODE_HOME, command.displayId)
+                    return true
+                } else {
+                    // Initiate a recents animation that is immediately rejected, which will
+                    // provide visual feedback that home is not supported.
+                    return startRecentsTransitionWithEndTarget(
+                        command,
+                        onCallbackResult,
+                        containerInterface,
+                        taskAnimationManager,
+                        GestureEndTarget.REJECT_HOME,
+                        recentsView,
+                    )
+                }
             }
-            SHOW ->
+
+            TOGGLE_WITH_FOCUS ->
                 // When Recents is not currently visible, the command's type is SHOW
                 // when overview is triggered via the keyboard overview button or Action+Tab
                 // keys (Not Alt+Tab which is KQS). The overview button on-screen in 3-button
                 // nav is TYPE_TOGGLE.
-                keyboardTaskFocusIndex = 0
-            TOGGLE -> {}
+                keyboardFocusTask = KeyboardFocusTask.ExpectedCurrentTask
+
+            TOGGLE,
+            TOGGLE_OVERVIEW_PREVIOUS -> {}
         }
 
-        recentsView?.setKeyboardTaskFocusIndex(keyboardTaskFocusIndex)
+        recentsView?.setKeyboardFocusTask(keyboardFocusTask)
+
         // Handle recents view focus when launching from home
         val animatorListener: Animator.AnimatorListener =
             object : AnimatorListenerAdapter() {
                 override fun onAnimationStart(animation: Animator) {
-                    Log.d(TAG, "switching to Overview state - onAnimationStart: $command")
+                    OverviewCommandHelperProtoLogProxy.logSwitchingToOverviewStateStart(command)
                     super.onAnimationStart(animation)
                     updateRecentsViewFocus(command)
-                    logShowOverviewFrom(command.type)
+                    logShowOverviewFrom(command)
                 }
 
                 override fun onAnimationEnd(animation: Animator) {
-                    Log.d(TAG, "switching to Overview state - onAnimationEnd: $command")
+                    OverviewCommandHelperProtoLogProxy.logSwitchingToOverviewStateEnd(command)
                     super.onAnimationEnd(animation)
                     onRecentsViewFocusUpdated(command)
                     onCallbackResult()
                 }
             }
         if (containerInterface.switchToRecentsIfVisible(animatorListener)) {
-            Log.d(TAG, "switching to Overview state - waiting: $command")
+            OverviewCommandHelperProtoLogProxy.logSwitchingToOverviewStateWaiting(command)
             // If successfully switched, wait until animation finishes
             return false
         }
 
-        val activity = containerInterface.getCreatedContainer()
-        if (activity != null) {
-            InteractionJankMonitorWrapper.begin(activity.rootView, Cuj.CUJ_LAUNCHER_QUICK_SWITCH)
+        return startRecentsTransitionWithEndTarget(
+            command,
+            onCallbackResult,
+            containerInterface,
+            taskAnimationManager,
+            GestureEndTarget.RECENTS,
+            recentsView,
+        )
+    }
+
+    private fun startRecentsTransitionWithEndTarget(
+        command: CommandInfo,
+        onCallbackResult: () -> Unit,
+        containerInterface: BaseContainerInterface<*, *>,
+        taskAnimationManager: TaskAnimationManager,
+        gestureEndTarget: GestureEndTarget,
+        recentsView: RecentsView<*, *>?,
+    ): Boolean {
+        val recentsViewContainer = containerInterface.getCreatedContainer()
+        if (gestureEndTarget == GestureEndTarget.RECENTS) {
+            // If we get here then launcher is not the top visible task, so we should animate
+            // that task.
+            if (recentsViewContainer !is RecentsWindowManager) {
+                recentsViewContainer?.rootView?.let { view ->
+                    InteractionJankMonitorWrapper.begin(view, Cuj.CUJ_LAUNCHER_QUICK_SWITCH)
+                }
+            }
         }
 
         val gestureState =
-            touchInteractionService.createGestureState(
-                GestureState.DEFAULT_STATE,
-                GestureState.TrackpadGestureType.NONE,
-            )
-        gestureState.isHandlingAtomicEvent = true
+            touchInteractionHandler
+                .get()
+                .createGestureState(
+                    command.displayId,
+                    GestureState.DEFAULT_STATE,
+                    GestureState.TrackpadGestureType.NONE,
+                )
+                .apply {
+                    setHandlingAtomicEvent(gestureEndTarget)
+                    if (!enableShellTopTaskTracking()) {
+                        val runningTask = runningTask
+                        // In the case where we are in an excluded, translucent overlay, ignore it
+                        // and treat the running activity as the task behind the overlay.
+                        val otherVisibleTask = runningTask?.visibleNonExcludedTask
+                        if (otherVisibleTask != null) {
+                            ActiveGestureProtoLogProxy.logUpdateGestureStateRunningTask(
+                                otherVisibleTask.packageName ?: "MISSING",
+                                runningTask.packageName ?: "MISSING",
+                            )
+                            updateRunningTask(otherVisibleTask)
+                        }
+                    }
+                }
         val interactionHandler =
-            touchInteractionService.swipeUpHandlerFactory.newHandler(
-                gestureState,
-                command.createTime,
-            )
-        interactionHandler.setGestureEndCallback {
+            touchInteractionHandler
+                .get()
+                .getSwipeUpHandlerFactory(command.displayId)
+                .newHandler(gestureState, command.createTime)
+        if (interactionHandler == null) {
+            // Can happen e.g. when a display is disconnected, so try to handle gracefully.
+            Log.d(TAG, "AbsSwipeUpHandler not available for displayId=${command.displayId})")
+            ActiveGestureProtoLogProxy.logOnAbsSwipeUpHandlerNotAvailable(command.displayId)
+            return true
+        }
+        interactionHandler.setGestureAnimationEndCallback {
             onTransitionComplete(command, interactionHandler, onCallbackResult)
         }
         interactionHandler.initWhenReady("OverviewCommandHelper: command.type=${command.type}")
@@ -367,13 +608,29 @@ constructor(
                 override fun onRecentsAnimationStart(
                     controller: RecentsAnimationController,
                     targets: RecentsAnimationTargets,
+                    transitionInfo: TransitionInfo?,
                 ) {
-                    Log.d(TAG, "recents animation started: $command")
-                    updateRecentsViewFocus(command)
-                    logShowOverviewFrom(command.type)
+                    OverviewCommandHelperProtoLogProxy.logRecentsAnimStarted(command)
+                    if (gestureEndTarget == GestureEndTarget.RECENTS) {
+                        if (recentsViewContainer is RecentsWindowManager) {
+                            recentsViewContainer.rootView.let { view ->
+                                InteractionJankMonitorWrapper.begin(
+                                    view,
+                                    Cuj.CUJ_LAUNCHER_QUICK_SWITCH,
+                                )
+                            }
+                        }
+
+                        updateRecentsViewFocus(command)
+                        logShowOverviewFrom(command)
+                    }
                     containerInterface.runOnInitBackgroundStateUI {
-                        Log.d(TAG, "recents animation started - onInitBackgroundStateUI: $command")
-                        interactionHandler.onGestureEnded(0f, PointF())
+                        OverviewCommandHelperProtoLogProxy.logOnInitBackgroundStateUI(command)
+                        interactionHandler.onGestureEnded(
+                            0f,
+                            PointF(),
+                            /* horizontalTouchSlopPassed= */ false,
+                        )
                     }
                     command.removeListener(this)
                 }
@@ -381,7 +638,7 @@ constructor(
                 override fun onRecentsAnimationCanceled(
                     thumbnailDatas: HashMap<Int, ThumbnailData>
                 ) {
-                    Log.d(TAG, "recents animation canceled: $command")
+                    OverviewCommandHelperProtoLogProxy.logRecentsAnimCanceled(command)
                     interactionHandler.onGestureCancelled()
                     command.removeListener(this)
 
@@ -411,16 +668,22 @@ constructor(
             command.addListener(recentAnimListener)
         }
         Trace.beginAsyncSection(TRANSITION_NAME, 0)
-        Log.d(TAG, "switching via recents animation - onGestureStarted: $command")
+        OverviewCommandHelperProtoLogProxy.logSwitchingViaRecentsAnim(command, gestureEndTarget)
         return false
     }
+
+    private fun shouldShowAltTabKqs(deviceProfile: DeviceProfile?, displayId: Int): Boolean =
+        // Alt+Tab KQS is always shown on tablets (large screen devices).
+        deviceProfile?.deviceProperties?.isLargeScreen == true ||
+            // For small screen devices, it's only shown on connected displays.
+            displayId != DEFAULT_DISPLAY
 
     private fun onTransitionComplete(
         command: CommandInfo,
         handler: AbsSwipeUpHandler<*, *, *>,
         onCommandResult: () -> Unit,
     ) {
-        Log.d(TAG, "switching via recents animation - onTransitionComplete: $command")
+        OverviewCommandHelperProtoLogProxy.logSwitchingViaRecentsAnimComplete(command)
         command.removeListener(handler)
         Trace.endAsyncSection(TRANSITION_NAME, 0)
         onRecentsViewFocusUpdated(command)
@@ -431,55 +694,83 @@ constructor(
     private fun onCommandFinished(command: CommandInfo) {
         command.status = CommandStatus.COMPLETED
         if (commandQueue.firstOrNull() !== command) {
-            Log.d(
-                TAG,
-                "next task not scheduled. First pending command type " +
-                    "is ${commandQueue.firstOrNull()} - command type is: $command",
+            OverviewCommandHelperProtoLogProxy.logCommandFinishedButNotScheduled(
+                commandQueue.firstOrNull(),
+                command,
             )
             return
         }
 
-        Log.d(TAG, "command executed successfully! $command")
+        OverviewCommandHelperProtoLogProxy.logCommandFinishedSuccessfully(command)
         commandQueue.remove(command)
         processNextCommand()
     }
 
     private fun cancelCommand(command: CommandInfo, throwable: Throwable?) {
         command.status = CommandStatus.CANCELED
-        Log.e(TAG, "command cancelled: $command - $throwable")
+        OverviewCommandHelperProtoLogProxy.logCommandCanceled(command, throwable)
         commandQueue.remove(command)
         processNextCommand()
     }
 
+    private fun onCommandStatusChanged(command: CommandInfo) {
+        when (command.type) {
+            TOGGLE,
+            TOGGLE_OVERVIEW_PREVIOUS,
+            TOGGLE_WITH_FOCUS -> {
+                if (!latencyTracker.isEnabled(LatencyTracker.ACTION_TOGGLE_RECENTS)) return
+
+                TraceHelper.INSTANCE.allowIpcs("logToggleRecents").use { _ ->
+                    when (command.status) {
+                        CommandStatus.PROCESSING ->
+                            latencyTracker.onActionStart(LatencyTracker.ACTION_TOGGLE_RECENTS)
+                        CommandStatus.COMPLETED ->
+                            latencyTracker.onActionEnd(LatencyTracker.ACTION_TOGGLE_RECENTS)
+                        CommandStatus.CANCELED ->
+                            latencyTracker.onActionCancel(LatencyTracker.ACTION_TOGGLE_RECENTS)
+                        else -> {}
+                    }
+                }
+            }
+            else -> {}
+        }
+    }
+
     private fun updateRecentsViewFocus(command: CommandInfo) {
-        val recentsView: RecentsView<*, *> = visibleRecentsView ?: return
-        if (command.type != KEYBOARD_INPUT && command.type != HIDE && command.type != SHOW) {
+        val recentsView: RecentsView<*, *> = getVisibleRecentsView(command.displayId) ?: return
+        if (
+            command.type != SHOW_ALT_TAB &&
+                command.type != HIDE_ALT_TAB &&
+                command.type != TOGGLE_WITH_FOCUS
+        ) {
             return
         }
-
-        // When the overview is launched via alt tab (command type is TYPE_KEYBOARD_INPUT),
-        // the touch mode somehow is not change to false by the Android framework.
-        // The subsequent tab to go through tasks in overview can only be dispatched to
-        // focuses views, while focus can only be requested in
+        // When the overview is launched via alt+tab (command type is TYPE_KEYBOARD_INPUT),
+        // the touch mode somehow is not changed to false by the Android framework.
+        // The subsequent tabs to go through tasks in overview can only be dispatched to
+        // focused views, while focus can only be requested in
         // {@link View#requestFocusNoSearch(int, Rect)} when touch mode is false. To note,
         // here we launch overview with live tile.
-        recentsView.viewRootImpl.touchModeChanged(false)
+        if (recentsView.isAttachedToWindow) {
+            recentsView.viewRootImpl.touchModeChanged(false)
+        } else {
+            recentsView.post { recentsView.viewRootImpl.touchModeChanged(false) }
+        }
         // Ensure that recents view has focus so that it receives the followup key inputs
         // Stops requesting focused after first view gets focused.
-        recentsView.getTaskViewAt(keyboardTaskFocusIndex).requestFocus() ||
+        recentsView.keyboardFocusTaskView.requestFocus() ||
             recentsView.nextTaskView.requestFocus() ||
-            recentsView.getTaskViewAt(0).requestFocus() ||
+            recentsView.firstTaskView.requestFocus() ||
             recentsView.requestFocus()
     }
 
     private fun onRecentsViewFocusUpdated(command: CommandInfo) {
-        val recentsView: RecentsView<*, *> = visibleRecentsView ?: return
-        if (command.type != HIDE || keyboardTaskFocusIndex == PagedView.INVALID_PAGE) {
-            return
+        val recentsView: RecentsView<*, *> = getVisibleRecentsView(command.displayId) ?: return
+        if (command.type == HIDE_ALT_TAB && keyboardFocusTask !is KeyboardFocusTask.Unfocused) {
+            recentsView.currentPage = recentsView.indexOfChild(recentsView.keyboardFocusTaskView)
         }
-        recentsView.setKeyboardTaskFocusIndex(PagedView.INVALID_PAGE)
-        recentsView.currentPage = keyboardTaskFocusIndex
-        keyboardTaskFocusIndex = PagedView.INVALID_PAGE
+        keyboardFocusTask = KeyboardFocusTask.Unfocused
+        recentsView.setKeyboardFocusTask(KeyboardFocusTask.Unfocused)
     }
 
     private fun View?.requestFocus(): Boolean {
@@ -491,12 +782,12 @@ constructor(
         return true
     }
 
-    private fun logShowOverviewFrom(commandType: CommandType) {
+    private fun logShowOverviewFrom(command: CommandInfo) {
+        val containerInterface = getContainerInterface(command.displayId) ?: return
         val container = containerInterface.getCreatedContainer() ?: return
         val event =
-            when (commandType) {
-                SHOW -> LAUNCHER_OVERVIEW_SHOW_OVERVIEW_FROM_KEYBOARD_SHORTCUT
-                HIDE -> LAUNCHER_OVERVIEW_SHOW_OVERVIEW_FROM_KEYBOARD_QUICK_SWITCH
+            when (command.type) {
+                HIDE_ALT_TAB -> LAUNCHER_OVERVIEW_SHOW_OVERVIEW_FROM_KEYBOARD_QUICK_SWITCH
                 TOGGLE -> LAUNCHER_OVERVIEW_SHOW_OVERVIEW_FROM_3_BUTTON
                 else -> return
             }
@@ -518,16 +809,26 @@ constructor(
         if (commandQueue.isNotEmpty()) {
             pw.println("    pendingCommandType=${commandQueue.first().type}")
         }
-        pw.println("  keyboardTaskFocusIndex=$keyboardTaskFocusIndex")
+        pw.println("  keyboardFocusTask=$keyboardFocusTask")
     }
 
     @VisibleForTesting
     data class CommandInfo(
         val type: CommandType,
-        var status: CommandStatus = CommandStatus.IDLE,
-        val createTime: Long = SystemClock.elapsedRealtime(),
+        val createTime: Long,
         private var animationCallbacks: RecentsAnimationCallbacks? = null,
+        val displayId: Int = DEFAULT_DISPLAY,
+        val isLastOfBatch: Boolean = true,
+        val statusChangedCallback: (CommandInfo) -> Unit,
     ) {
+
+        var status: CommandStatus = CommandStatus.IDLE
+            set(value) {
+                if (field == value) return
+                field = value
+                statusChangedCallback.invoke(this)
+            }
+
         fun setAnimationCallbacks(recentsAnimationCallbacks: RecentsAnimationCallbacks) {
             this.animationCallbacks = recentsAnimationCallbacks
         }
@@ -549,12 +850,22 @@ constructor(
     }
 
     enum class CommandType {
-        SHOW,
-        KEYBOARD_INPUT,
-        HIDE,
+        SHOW_ALT_TAB,
+        HIDE_ALT_TAB,
+        /** Toggle between overview and the next task */
         TOGGLE, // Navigate to Overview
         HOME, // Navigate to Home
+        /**
+         * Toggle between Overview and the previous screen before launching Overview, which can
+         * either be a task or the home screen.
+         */
+        TOGGLE_OVERVIEW_PREVIOUS,
+
+        /** Toggle between Overview and the keyboard-focused Overview task. */
+        TOGGLE_WITH_FOCUS,
     }
+
+    data class ToggleInfo(val createTime: Long, val taskIds: Set<Int>)
 
     companion object {
         private const val TAG = "OverviewCommandHelper"
@@ -566,5 +877,6 @@ constructor(
          */
         private const val MAX_QUEUE_SIZE = 3
         private const val QUEUE_WAIT_DURATION_IN_MS = 5000L
+        @VisibleForTesting val TOGGLE_PREVIOUS_TIMEOUT_MS = TimeUnit.SECONDS.toMillis(5)
     }
 }

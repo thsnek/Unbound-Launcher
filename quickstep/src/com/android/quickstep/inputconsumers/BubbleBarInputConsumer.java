@@ -18,14 +18,19 @@ package com.android.quickstep.inputconsumers;
 
 import static android.view.MotionEvent.INVALID_POINTER_ID;
 
+import static com.android.launcher3.util.Executors.getTaskbarUiThread;
+
 import android.content.Context;
 import android.graphics.PointF;
+import android.util.Log;
 import android.view.MotionEvent;
 import android.view.ViewConfiguration;
 
 import androidx.annotation.Nullable;
 
+import com.android.launcher3.taskbar.NavbarButtonsViewController;
 import com.android.launcher3.taskbar.TaskbarActivityContext;
+import com.android.launcher3.taskbar.TaskbarUiState;
 import com.android.launcher3.taskbar.bubbles.BubbleBarSwipeController;
 import com.android.launcher3.taskbar.bubbles.BubbleBarViewController;
 import com.android.launcher3.taskbar.bubbles.BubbleControllers;
@@ -38,33 +43,47 @@ import com.android.systemui.shared.system.InputMonitorCompat;
 /**
  * Listens for touch events on the bubble bar.
  */
+// TODO(b/385928447): remove debug logs with Log.d
 public class BubbleBarInputConsumer implements InputConsumer {
 
+    private static final String TAG = "BubbleBarInputConsumer";
+
+    private final TaskbarUiState mTaskbarUiState;
     private final BubbleStashController mBubbleStashController;
     private final BubbleBarViewController mBubbleBarViewController;
     @Nullable
     private final BubbleBarSwipeController mBubbleBarSwipeController;
     private final InputMonitorCompat mInputMonitorCompat;
 
-    private boolean mPilfered;
+    private volatile boolean mPilfered;
     private boolean mPassedTouchSlop;
     private boolean mStashedOrCollapsedOnDown;
 
     private final int mTouchSlop;
     private final PointF mDownPos = new PointF();
     private final PointF mLastPos = new PointF();
-    private final long mTimeForTap;
+
+    private final int mDisplayId;
+
+    private long mDownTime;
+    private final long mTimeForLongPress;
     private int mActivePointerId = INVALID_POINTER_ID;
 
-    public BubbleBarInputConsumer(Context context, BubbleControllers bubbleControllers,
+    public BubbleBarInputConsumer(
+            Context context,
+            TaskbarUiState taskbarUiState,
+            int displayId,
+            BubbleControllers bubbleControllers,
             InputMonitorCompat inputMonitorCompat) {
+        mTaskbarUiState = taskbarUiState;
+        mDisplayId = displayId;
         mBubbleStashController = bubbleControllers.bubbleStashController;
         mBubbleBarViewController = bubbleControllers.bubbleBarViewController;
         mBubbleBarSwipeController = bubbleControllers.bubbleBarSwipeController.orElse(null);
 
         mInputMonitorCompat = inputMonitorCompat;
         mTouchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
-        mTimeForTap = ViewConfiguration.getTapTimeout();
+        mTimeForLongPress = ViewConfiguration.getLongPressTimeout();
     }
 
     @Override
@@ -73,21 +92,31 @@ public class BubbleBarInputConsumer implements InputConsumer {
     }
 
     @Override
+    public int getDisplayId() {
+        return mDisplayId;
+    }
+
+    @Override
     public void onMotionEvent(MotionEvent ev) {
         final int action = ev.getAction();
         switch (action) {
             case MotionEvent.ACTION_DOWN:
+                mDownTime = System.currentTimeMillis();
                 mActivePointerId = ev.getPointerId(0);
                 mDownPos.set(ev.getX(), ev.getY());
                 mLastPos.set(mDownPos);
-                mStashedOrCollapsedOnDown = mBubbleStashController.isStashed() || isCollapsed();
+                mStashedOrCollapsedOnDown = isBubbleStashed() || isCollapsed();
+                Log.d(TAG,
+                        "ACTION_DOWN stashedOrCollapsed=" + mStashedOrCollapsedOnDown + " downPos="
+                                + mDownPos);
                 if (mBubbleBarSwipeController != null) {
-                    mBubbleBarSwipeController.start();
+                    getTaskbarUiThread().execute(mBubbleBarSwipeController::start);
                 }
                 break;
             case MotionEvent.ACTION_MOVE:
                 int pointerIndex = ev.findPointerIndex(mActivePointerId);
                 if (pointerIndex == INVALID_POINTER_ID) {
+                    Log.d(TAG, "ACTION_MOVE skip, invalid pointer id");
                     break;
                 }
                 mLastPos.set(ev.getX(pointerIndex), ev.getY(pointerIndex));
@@ -96,27 +125,45 @@ public class BubbleBarInputConsumer implements InputConsumer {
                 float dY = mLastPos.y - mDownPos.y;
                 if (!mPassedTouchSlop) {
                     mPassedTouchSlop = Math.abs(dY) > mTouchSlop || Math.abs(dX) > mTouchSlop;
+                    if (mPassedTouchSlop) {
+                        Log.d(TAG, "ACTION_MOVE passed touch slop pos=" + mLastPos);
+                    }
                 }
                 if (mBubbleBarSwipeController != null) {
-                    mBubbleBarSwipeController.swipeTo(dY);
-                    if (!mPilfered && mBubbleBarSwipeController.isSwipeGesture()) {
-                        mPilfered = true;
-                        // Bubbles is handling the swipe so make sure no one else gets it.
-                        TestLogging.recordEvent(TestProtocol.SEQUENCE_PILFER, "pilferPointers");
-                        mInputMonitorCompat.pilferPointers();
-                    }
+                    getTaskbarUiThread().execute(() -> {
+                        mBubbleBarSwipeController.swipeTo(dY);
+                        if (!mPilfered && mBubbleBarSwipeController.isSwipeGesture()) {
+                            Log.d(TAG, "ACTION_MOVE swipe gesture, pilfering");
+                            mPilfered = true;
+                            // Bubbles is handling the swipe so make sure no one else gets it.
+                            TestLogging.recordEvent(TestProtocol.SEQUENCE_PILFER, "pilferPointers");
+                            mInputMonitorCompat.pilferPointers();
+                        }
+                    });
                 }
                 break;
             case MotionEvent.ACTION_UP:
+                long tapTime = System.currentTimeMillis() - mDownTime;
                 boolean swipeUpOnBubbleHandle = mBubbleBarSwipeController != null
                         && mBubbleBarSwipeController.isSwipeGesture();
-                boolean isWithinTapTime = ev.getEventTime() - ev.getDownTime() <= mTimeForTap;
+                // Anything less than a long-press is a tap
+                boolean isWithinTapTime = tapTime <= mTimeForLongPress;
+                Log.d(TAG, "ACTION_UP swipeUp=" + swipeUpOnBubbleHandle + " isInTapTime="
+                        + isWithinTapTime + " tapTime=" + tapTime + " passedTouchSlop="
+                        + mPassedTouchSlop + " stashedOrCollapsedOnDown="
+                        + mStashedOrCollapsedOnDown);
                 if (isWithinTapTime && !swipeUpOnBubbleHandle && !mPassedTouchSlop
                         && mStashedOrCollapsedOnDown) {
+                    Log.d(TAG, "ACTION_UP showing bubble bar");
                     // Taps on the handle / collapsed state should open the bar
-                    mBubbleStashController.showBubbleBar(
-                            /* expandBubbles= */ true, /* bubbleBarGesture= */ true);
+                    getTaskbarUiThread().execute(() -> mBubbleStashController.showBubbleBar(
+                            /* expandBubbles= */ true, /* bubbleBarGesture= */ true));
+                } else {
+                    Log.d(TAG, "ACTION_UP nothing to do");
                 }
+                break;
+            case MotionEvent.ACTION_CANCEL:
+                Log.d(TAG, "ACTION_CANCEL");
                 break;
         }
         if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
@@ -125,16 +172,17 @@ public class BubbleBarInputConsumer implements InputConsumer {
     }
 
     private void cleanupAfterMotionEvent() {
+        Log.d(TAG, "cleaning up passedSlop=" + mPassedTouchSlop + " pilfered=" + mPilfered);
         if (mBubbleBarSwipeController != null) {
-            mBubbleBarSwipeController.finish();
+            getTaskbarUiThread().execute(mBubbleBarSwipeController::finish);
         }
         mPassedTouchSlop = false;
         mPilfered = false;
+        mDownTime = 0;
     }
 
     private boolean isCollapsed() {
-        return mBubbleStashController.isBubbleBarVisible()
-                && !mBubbleBarViewController.isExpanded();
+        return isBubbleBarVisible() && !isBubbleBarExpanded();
     }
 
     /**
@@ -152,8 +200,25 @@ public class BubbleBarInputConsumer implements InputConsumer {
                 && controllers.bubbleStashedHandleViewController.isPresent()) {
             return controllers.bubbleStashedHandleViewController.get().isEventOverHandle(ev);
         } else if (controllers.bubbleBarViewController.isBubbleBarVisible()) {
-            return controllers.bubbleBarViewController.isEventOverBubbleBar(ev);
+            NavbarButtonsViewController navbarButtonsViewController =
+                    tac.getNavBarButtonsViewController();
+            boolean isBlockedByRotationButton = navbarButtonsViewController != null
+                    && navbarButtonsViewController.isEventOverAnyItem(ev);
+            return !isBlockedByRotationButton
+                    && controllers.bubbleBarViewController.isEventOverBubbleBar(ev);
         }
         return false;
+    }
+
+    private boolean isBubbleStashed() {
+        return mTaskbarUiState.isBubbleStashed();
+    }
+
+    private boolean isBubbleBarVisible() {
+        return mTaskbarUiState.getHasBubbles() && !mTaskbarUiState.isBubbleStashed();
+    }
+
+    private boolean isBubbleBarExpanded() {
+        return mTaskbarUiState.isBubbleBarExpanded();
     }
 }

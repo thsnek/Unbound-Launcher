@@ -16,8 +16,11 @@
 
 package com.android.launcher3.model;
 
+import static com.android.launcher3.LauncherSettings.Favorites.CONTAINER_DESKTOP;
+import static com.android.launcher3.LauncherSettings.Favorites.CONTAINER_HOTSEAT;
 import static com.android.launcher3.util.LauncherModelHelper.TEST_ACTIVITY;
 import static com.android.launcher3.util.LauncherModelHelper.TEST_PACKAGE;
+import static com.android.launcher3.util.ModelTestExtensions.getBgDataModel;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assume.assumeTrue;
@@ -31,16 +34,19 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.filters.SmallTest;
 
 import com.android.launcher3.LauncherSettings;
+import com.android.launcher3.UtilitiesKt;
 import com.android.launcher3.icons.BitmapInfo;
 import com.android.launcher3.model.data.FolderInfo;
 import com.android.launcher3.model.data.ItemInfo;
 import com.android.launcher3.util.LauncherLayoutBuilder;
-import com.android.launcher3.util.LauncherModelHelper;
+import com.android.launcher3.util.ModelTestExtensions;
+import com.android.launcher3.util.SandboxApplication;
 
-import org.junit.After;
-import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+
+import java.util.List;
 
 /**
  * Tests for layout parser for remote layout
@@ -49,58 +55,57 @@ import org.junit.runner.RunWith;
 @RunWith(AndroidJUnit4.class)
 public class DefaultLayoutProviderTest {
 
-    private LauncherModelHelper mModelHelper;
-    private LauncherModelHelper.SandboxModelContext mTargetContext;
+    @Rule public SandboxApplication mTargetContext = new SandboxApplication().withModelDependency();
 
-    @Before
-    public void setUp() {
-        mModelHelper = new LauncherModelHelper();
-        mTargetContext = mModelHelper.sandboxContext;
-    }
-
-    @After
-    public void tearDown() {
-        mModelHelper.destroy();
+    private List<ItemInfo> getWorkspaceItems() {
+        return getBgDataModel(mTargetContext)
+                .itemsIdMap
+                .stream()
+                .filter(UtilitiesKt::isPersistedModelItem)
+                .filter(i -> i.container == CONTAINER_DESKTOP || i.container == CONTAINER_HOTSEAT)
+                .toList();
     }
 
     @Test
-    public void testCustomProfileLoaded_with_icon_on_hotseat() throws Exception {
-        writeLayoutAndLoad(new LauncherLayoutBuilder().atHotseat(0)
+    public void testCustomProfileLoaded_with_icon_on_hotseat() {
+        ModelTestExtensions.setModelLayout(mTargetContext, new LauncherLayoutBuilder().atHotseat(0)
                 .putApp(TEST_PACKAGE, TEST_ACTIVITY));
 
         // Verify one item in hotseat
-        assertEquals(1, mModelHelper.getBgDataModel().workspaceItems.size());
-        ItemInfo info = mModelHelper.getBgDataModel().workspaceItems.get(0);
+        assertEquals(1, getWorkspaceItems().size());
+        ItemInfo info = getWorkspaceItems().get(0);
         assertEquals(LauncherSettings.Favorites.CONTAINER_HOTSEAT, info.container);
         assertEquals(LauncherSettings.Favorites.ITEM_TYPE_APPLICATION, info.itemType);
     }
 
     @Test
-    public void testCustomProfileLoaded_with_folder() throws Exception {
-        writeLayoutAndLoad(new LauncherLayoutBuilder().atHotseat(0).putFolder(android.R.string.copy)
+    public void testCustomProfileLoaded_with_folder() {
+        ModelTestExtensions.setModelLayout(mTargetContext, new LauncherLayoutBuilder().atHotseat(0)
+                .putFolder(android.R.string.copy)
                 .addApp(TEST_PACKAGE, TEST_ACTIVITY)
                 .addApp(TEST_PACKAGE, TEST_ACTIVITY)
                 .addApp(TEST_PACKAGE, TEST_ACTIVITY)
                 .build());
 
         // Verify folder
-        assertEquals(1, mModelHelper.getBgDataModel().workspaceItems.size());
-        ItemInfo info = mModelHelper.getBgDataModel().workspaceItems.get(0);
+        assertEquals(1, getWorkspaceItems().size());
+        ItemInfo info = getWorkspaceItems().get(0);
         assertEquals(LauncherSettings.Favorites.ITEM_TYPE_FOLDER, info.itemType);
         assertEquals(3, ((FolderInfo) info).getContents().size());
     }
 
     @Test
-    public void testCustomProfileLoaded_with_folder_custom_title() throws Exception {
-        writeLayoutAndLoad(new LauncherLayoutBuilder().atHotseat(0).putFolder("CustomFolder")
+    public void testCustomProfileLoaded_with_folder_custom_title() {
+        ModelTestExtensions.setModelLayout(mTargetContext, new LauncherLayoutBuilder().atHotseat(0)
+                .putFolder("CustomFolder")
                 .addApp(TEST_PACKAGE, TEST_ACTIVITY)
                 .addApp(TEST_PACKAGE, TEST_ACTIVITY)
                 .addApp(TEST_PACKAGE, TEST_ACTIVITY)
                 .build());
 
         // Verify folder
-        assertEquals(1, mModelHelper.getBgDataModel().workspaceItems.size());
-        ItemInfo info = mModelHelper.getBgDataModel().workspaceItems.get(0);
+        assertEquals(1, getWorkspaceItems().size());
+        ItemInfo info = getWorkspaceItems().get(0);
         assertEquals(LauncherSettings.Favorites.ITEM_TYPE_FOLDER, info.itemType);
         assertEquals(3, ((FolderInfo) info).getContents().size());
         assertEquals("CustomFolder", info.title.toString());
@@ -120,50 +125,48 @@ public class DefaultLayoutProviderTest {
                 .getPackageInstaller();
         installer.createSession(params);
 
-        writeLayoutAndLoad(new LauncherLayoutBuilder().atWorkspace(0, 1, 0)
+        ModelTestExtensions.setModelLayout(mTargetContext, new LauncherLayoutBuilder()
+                .atWorkspace(0, 1, 0)
                 .putWidget(pendingAppPkg, "PlaceholderWidget", 2, 2));
 
         // Verify widget
-        assertEquals(1, mModelHelper.getBgDataModel().appWidgets.size());
-        ItemInfo info = mModelHelper.getBgDataModel().appWidgets.get(0);
+        assertEquals(1, getWorkspaceItems().size());
+        ItemInfo info = getWorkspaceItems().get(0);
         assertEquals(LauncherSettings.Favorites.ITEM_TYPE_APPWIDGET, info.itemType);
         assertEquals(2, info.spanX);
         assertEquals(2, info.spanY);
     }
 
     @Test
-    public void testCustomProfileLoaded_with_shortcut_on_hotseat() throws Exception {
+    public void testCustomProfileLoaded_with_shortcut_on_hotseat() {
         assumeTrue(mTargetContext.getSystemService(LauncherApps.class).hasShortcutHostPermission());
-        writeLayoutAndLoad(new LauncherLayoutBuilder().atHotseat(0)
+        ModelTestExtensions.setModelLayout(mTargetContext, new LauncherLayoutBuilder().atHotseat(0)
                 .putShortcut(TEST_PACKAGE, "shortcut2"));
 
         // Verify one item in hotseat
-        assertEquals(1, mModelHelper.getBgDataModel().workspaceItems.size());
-        ItemInfo info = mModelHelper.getBgDataModel().workspaceItems.get(0);
+        assertEquals(1, getWorkspaceItems().size());
+        ItemInfo info = getWorkspaceItems().get(0);
         assertEquals(LauncherSettings.Favorites.CONTAINER_HOTSEAT, info.container);
         assertEquals(LauncherSettings.Favorites.ITEM_TYPE_DEEP_SHORTCUT, info.itemType);
     }
 
     @Test
-    public void testCustomProfileLoaded_with_shortcut_in_folder() throws Exception {
+    public void testCustomProfileLoaded_with_shortcut_in_folder() {
         assumeTrue(mTargetContext.getSystemService(LauncherApps.class).hasShortcutHostPermission());
-        writeLayoutAndLoad(new LauncherLayoutBuilder().atHotseat(0).putFolder(android.R.string.copy)
+        ModelTestExtensions.setModelLayout(mTargetContext, new LauncherLayoutBuilder().atHotseat(0)
+                .putFolder(android.R.string.copy)
                 .addApp(TEST_PACKAGE, TEST_ACTIVITY)
                 .addApp(TEST_PACKAGE, TEST_ACTIVITY)
                 .addShortcut(TEST_PACKAGE, "shortcut2")
                 .build());
 
         // Verify folder
-        assertEquals(1, mModelHelper.getBgDataModel().workspaceItems.size());
-        FolderInfo info = (FolderInfo) mModelHelper.getBgDataModel().workspaceItems.get(0);
+        assertEquals(1, getWorkspaceItems().size());
+        FolderInfo info = (FolderInfo) getWorkspaceItems().get(0);
         assertEquals(3, info.getContents().size());
 
         // Verify last icon
         assertEquals(LauncherSettings.Favorites.ITEM_TYPE_DEEP_SHORTCUT,
                 info.getContents().get(info.getContents().size() - 1).itemType);
-    }
-
-    private void writeLayoutAndLoad(LauncherLayoutBuilder builder) throws Exception {
-        mModelHelper.setupDefaultLayoutProvider(builder).loadModelSync();
     }
 }

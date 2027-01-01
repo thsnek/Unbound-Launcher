@@ -15,17 +15,17 @@
  */
 package com.android.quickstep.util;
 
+import static android.app.WindowConfiguration.ACTIVITY_TYPE_HOME;
 import static android.app.WindowConfiguration.WINDOWING_MODE_FULLSCREEN;
 
-import static com.android.launcher3.Flags.enableGridOnlyOverview;
 import static com.android.launcher3.states.RotationHelper.deltaRotation;
 import static com.android.launcher3.touch.PagedOrientationHandler.MATRIX_POST_TRANSLATE;
-import static com.android.launcher3.util.SplitConfigurationOptions.STAGE_POSITION_BOTTOM_OR_RIGHT;
-import static com.android.launcher3.util.SplitConfigurationOptions.STAGE_POSITION_TOP_OR_LEFT;
-import static com.android.launcher3.util.SplitConfigurationOptions.STAGE_POSITION_UNDEFINED;
-import static com.android.launcher3.util.SplitConfigurationOptions.StagePosition;
 import static com.android.quickstep.util.RecentsOrientedState.postDisplayRotation;
 import static com.android.quickstep.util.RecentsOrientedState.preDisplayRotation;
+import static com.android.wm.shell.Flags.enableFlexibleTwoAppSplit;
+import static com.android.wm.shell.shared.split.SplitScreenConstants.SPLIT_POSITION_BOTTOM_OR_RIGHT;
+import static com.android.wm.shell.shared.split.SplitScreenConstants.SPLIT_POSITION_TOP_OR_LEFT;
+import static com.android.wm.shell.shared.split.SplitScreenConstants.SPLIT_POSITION_UNDEFINED;
 
 import android.animation.TimeInterpolator;
 import android.content.Context;
@@ -36,26 +36,28 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.util.Log;
 import android.view.RemoteAnimationTarget;
+import android.view.SurfaceControl;
 import android.view.animation.Interpolator;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import com.android.app.animation.Interpolators;
 import com.android.launcher3.DeviceProfile;
 import com.android.launcher3.Utilities;
 import com.android.launcher3.anim.AnimatedFloat;
 import com.android.launcher3.anim.PendingAnimation;
-import com.android.launcher3.util.SplitConfigurationOptions.SplitBounds;
 import com.android.launcher3.util.TraceHelper;
 import com.android.quickstep.BaseActivityInterface;
 import com.android.quickstep.BaseContainerInterface;
 import com.android.quickstep.DesktopFullscreenDrawParams;
+import com.android.quickstep.FallbackWindowInterface;
 import com.android.quickstep.FullscreenDrawParams;
 import com.android.quickstep.TaskAnimationManager;
 import com.android.quickstep.util.SurfaceTransaction.SurfaceProperties;
 import com.android.systemui.shared.recents.model.ThumbnailData;
 import com.android.systemui.shared.recents.utilities.PreviewPositionHelper;
+import com.android.wm.shell.shared.split.SplitBounds;
+import com.android.wm.shell.shared.split.SplitScreenConstants;
 
 /**
  * A utility class which emulates the layout behavior of TaskView and RecentsView
@@ -82,8 +84,8 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
     private PointF mPivotOverride = null;
     private final PointF mPivot = new PointF();
     private DeviceProfile mDp;
-    @StagePosition
-    private int mStagePosition = STAGE_POSITION_UNDEFINED;
+    @SplitScreenConstants.SplitPosition
+    private int mSplitPosition = SPLIT_POSITION_UNDEFINED;
 
     private final Matrix mMatrix = new Matrix();
     private final Matrix mMatrixTmp = new Matrix();
@@ -98,11 +100,11 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
     private final FullscreenDrawParams mCurrentFullscreenParams;
     public final AnimatedFloat taskPrimaryTranslation = new AnimatedFloat();
     public final AnimatedFloat taskSecondaryTranslation = new AnimatedFloat();
+    public final AnimatedFloat taskGridTranslationX = new AnimatedFloat();
+    public final AnimatedFloat taskGridTranslationY = new AnimatedFloat();
 
     // Carousel properties
     public final AnimatedFloat carouselScale = new AnimatedFloat();
-    public final AnimatedFloat carouselPrimaryTranslation = new AnimatedFloat();
-    public final AnimatedFloat carouselSecondaryTranslation = new AnimatedFloat();
 
     // RecentsView properties
     public final AnimatedFloat recentsViewScale = new AnimatedFloat();
@@ -116,12 +118,16 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
     private int mOrientationStateId;
     private SplitBounds mSplitBounds;
     private Boolean mDrawsBelowRecents = null;
+    private Boolean mDrawAboveOtherApps = null;
     private boolean mIsGridTask;
     private final boolean mIsDesktopTask;
-    private boolean mScaleToCarouselTaskSize = false;
-    private int mTaskRectTranslationX;
-    private int mTaskRectTranslationY;
-    private int mDesktopTaskIndex = 0;
+    private boolean mIsAnimatingToCarousel = false;
+    private final int mDesktopTaskIndex;
+
+    @Nullable
+    private Matrix mTaskRectTransform = null;
+    @Nullable
+    private Matrix mTaskRectTransformInverse = null;
 
     public TaskViewSimulator(Context context, BaseContainerInterface sizeStrategy,
             boolean isDesktop, int desktopTaskIndex) {
@@ -131,7 +137,7 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
         mDesktopTaskIndex = desktopTaskIndex;
 
         mOrientationState = TraceHelper.allowIpcs("TaskViewSimulator.init",
-                () -> new RecentsOrientedState(context, sizeStrategy, i -> { }));
+                () -> new RecentsOrientedState(context, sizeStrategy));
         mOrientationState.setGestureActive(true);
         mCurrentFullscreenParams = mIsDesktopTask
                 ? new DesktopFullscreenDrawParams(context)
@@ -149,10 +155,14 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
         mDp = dp;
         mLayoutValid = false;
         mOrientationState.setDeviceProfile(dp);
+        mIsGridTask = dp.getDeviceProperties().isLargeScreen() && !mIsDesktopTask;
         calculateTaskSize();
     }
 
-    private void calculateTaskSize() {
+    /**
+     * Updates the task size.
+     */
+    public void calculateTaskSize() {
         if (mDp == null) {
             return;
         }
@@ -160,14 +170,12 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
         if (mIsGridTask) {
             mSizeStrategy.calculateGridTaskSize(mContext, mDp, mFullTaskSize,
                     mOrientationState.getOrientationHandler());
+            mSizeStrategy.calculateTaskSize(mContext, mDp, mCarouselTaskSize,
+                    mOrientationState.getOrientationHandler());
         } else {
             mSizeStrategy.calculateTaskSize(mContext, mDp, mFullTaskSize,
                     mOrientationState.getOrientationHandler());
-        }
-
-        if (enableGridOnlyOverview()) {
-            mSizeStrategy.calculateCarouselTaskSize(mContext, mDp, mCarouselTaskSize,
-                    mOrientationState.getOrientationHandler());
+            mCarouselTaskSize.set(mFullTaskSize);
         }
 
         if (mSplitBounds != null) {
@@ -176,14 +184,14 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
             // sized task space bounds
             mTaskRect.set(mFullTaskSize);
             mOrientationState.getOrientationHandler()
-                    .setSplitTaskSwipeRect(mDp, mTaskRect, mSplitBounds, mStagePosition);
+                    .setSplitTaskSwipeRect(mDp, mTaskRect, mSplitBounds, mSplitPosition);
         } else if (mIsDesktopTask) {
             // For desktop, tasks can take up only part of the screen size.
             // Full task size represents the whole screen size, but scaled down to fit in recents.
             // Task rect will represent the scaled down thumbnail position and is placed inside
             // full task size as it is on the home screen.
             PointF fullscreenTaskDimension = new PointF();
-            BaseActivityInterface.getTaskDimension(mContext, mDp, fullscreenTaskDimension);
+            BaseActivityInterface.getTaskDimension(mDp, fullscreenTaskDimension);
             // Calculate the scale down factor used in recents
             float scale = mFullTaskSize.width() / fullscreenTaskDimension.x;
             mTaskRect.set(mThumbnailPosition);
@@ -202,7 +210,6 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
         } else {
             mTaskRect.set(mFullTaskSize);
         }
-        mTaskRect.offset(mTaskRectTranslationX, mTaskRectTranslationY);
     }
 
     /**
@@ -220,30 +227,12 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
         if (mDp == null) {
             return 1;
         }
-        // Copy mFullTaskSize instead of updating it directly so it could be reused next time
-        // without recalculating
-        Rect scaleRect = new Rect();
-        if (mScaleToCarouselTaskSize) {
-            scaleRect.set(mCarouselTaskSize);
-        } else {
-            scaleRect.set(mFullTaskSize);
-        }
-        scaleRect.offset(mTaskRectTranslationX, mTaskRectTranslationY);
-        float scale = mOrientationState.getFullScreenScaleAndPivot(scaleRect, mDp, mPivot);
+        float scale = mOrientationState.getFullScreenScaleAndPivot(
+                mIsAnimatingToCarousel ? mCarouselTaskSize : mFullTaskSize, mDp, mPivot);
         if (mPivotOverride != null) {
             mPivot.set(mPivotOverride);
         }
         return scale;
-    }
-
-    /**
-     * Sets the targets which the simulator will control
-     */
-    public void setPreview(RemoteAnimationTarget runningTarget) {
-        setPreviewBounds(
-                runningTarget.startBounds == null
-                        ? runningTarget.screenSpaceBounds : runningTarget.startBounds,
-                runningTarget.contentInsets);
     }
 
     /**
@@ -253,13 +242,21 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
      * @param splitInfo set to {@code null} when not in staged split mode
      */
     public void setPreview(RemoteAnimationTarget runningTarget, SplitBounds splitInfo) {
-        setPreview(runningTarget);
         mSplitBounds = splitInfo;
         if (mSplitBounds == null) {
-            mStagePosition = STAGE_POSITION_UNDEFINED;
+            setPreviewBounds(
+                    runningTarget.startBounds != null
+                            ? runningTarget.startBounds : runningTarget.screenSpaceBounds,
+                    runningTarget.contentInsets);
+            mSplitPosition = SPLIT_POSITION_UNDEFINED;
         } else {
-            mStagePosition = runningTarget.taskId == splitInfo.leftTopTaskId
-                    ? STAGE_POSITION_TOP_OR_LEFT : STAGE_POSITION_BOTTOM_OR_RIGHT;
+            // Always use the end bounds for split as we may be reparenting the task from fullscreen
+            setPreviewBounds(runningTarget.screenSpaceBounds, runningTarget.contentInsets);
+            mSplitPosition = runningTarget.taskId == splitInfo.leftTopTaskId
+                    ? SPLIT_POSITION_TOP_OR_LEFT : SPLIT_POSITION_BOTTOM_OR_RIGHT;
+            if (enableFlexibleTwoAppSplit()) {
+                mPositionHelper.setSplitBounds(mSplitBounds, mSplitPosition);
+            }
         }
         calculateTaskSize();
     }
@@ -287,6 +284,10 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
         mDrawsBelowRecents = drawsBelowRecents;
     }
 
+    public boolean getDrawsBelowRecents() {
+        return mDrawsBelowRecents != null ? mDrawsBelowRecents : false;
+    }
+
     /**
      * Sets whether the task is part of overview grid and not being focused.
      */
@@ -295,13 +296,12 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
     }
 
     /**
-     * Apply translations on TaskRect's starting location.
+     * Sets whether drawing this app above other apps during animation. It's currently used when
+     * activating an app window from the exploded desktop view which will launch the desktop tile
+     * and exit Overview.
      */
-    public void setTaskRectTranslation(int taskRectTranslationX, int taskRectTranslationY) {
-        mTaskRectTranslationX = taskRectTranslationX;
-        mTaskRectTranslationY = taskRectTranslationY;
-        // Re-calculate task size after changing translation
-        calculateTaskSize();
+    public void setDrawsAboveOtherApps(boolean drawsAboveOtherApps) {
+        mDrawAboveOtherApps = drawsAboveOtherApps;
     }
 
     /**
@@ -313,66 +313,17 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
     }
 
     /**
-     * Adds animation for all the components corresponding to transition from an app to overview.
+     * Adds animation for all the components corresponding to transition from an app to carousel.
      */
-    public void addAppToOverviewAnim(PendingAnimation pa, Interpolator interpolator) {
+    public void addAppToCarouselAnim(PendingAnimation pa, Interpolator interpolator,
+            boolean isHandlingAtomicEvent) {
         pa.addFloat(fullScreenProgress, AnimatedFloat.VALUE, 1, 0, interpolator);
-        float fullScreenScale;
-        if (enableGridOnlyOverview() && mDp.isTablet && mDp.isGestureMode) {
-            // Move pivot to top right edge of the screen, to avoid task scaling down in opposite
-            // direction of app window movement, otherwise the animation will wiggle left and right.
-            // Also translate the app window to top right edge of the screen to simplify
-            // calculations.
-            taskPrimaryTranslation.value = mIsRecentsRtl
-                    ? mDp.widthPx - mFullTaskSize.right
-                    : -mFullTaskSize.left;
-            taskSecondaryTranslation.value = -mFullTaskSize.top;
-            mPivotOverride = new PointF(mIsRecentsRtl ? mDp.widthPx : 0, 0);
-
-            // Scale down to the carousel and use the carousel Rect to calculate fullScreenScale.
-            mScaleToCarouselTaskSize = true;
+        if (mDp.getDeviceProperties().isLargeScreen() && !isHandlingAtomicEvent) {
+            mIsAnimatingToCarousel = true;
             carouselScale.value = mCarouselTaskSize.width() / (float) mFullTaskSize.width();
-            fullScreenScale = getFullScreenScale();
-
-            float carouselPrimaryTranslationTarget = mIsRecentsRtl
-                    ? mCarouselTaskSize.right - mDp.widthPx
-                    : mCarouselTaskSize.left;
-            float carouselSecondaryTranslationTarget = mCarouselTaskSize.top;
-
-            // Expected carousel position's center is in the middle, and invariant of
-            // recentsViewScale.
-            float exceptedCarouselCenterX = mCarouselTaskSize.centerX();
-            // Animating carousel translations linearly will result in a curved path, therefore
-            // we'll need to calculate the expected translation at each recentsView scale. Luckily
-            // primary and secondary follow the same translation, and primary is used here due to
-            // it being simpler.
-            Interpolator carouselTranslationInterpolator = t -> {
-                // recentsViewScale is calculated rather than using recentsViewScale.value, so that
-                // this interpolator works independently even if recentsViewScale don't animate.
-                float recentsViewScale =
-                        Utilities.mapToRange(t, 0, 1, fullScreenScale, 1, Interpolators.LINEAR);
-                // Without the translation, the app window will animate from fullscreen into top
-                // right corner.
-                float expectedTaskCenterX = mIsRecentsRtl
-                        ? mDp.widthPx - mCarouselTaskSize.width() * recentsViewScale / 2f
-                        : mCarouselTaskSize.width() * recentsViewScale / 2f;
-                // Calculate the expected translation, then work back the animatedFraction that
-                // results in this value.
-                float carouselPrimaryTranslation =
-                        (exceptedCarouselCenterX - expectedTaskCenterX) / recentsViewScale;
-                return carouselPrimaryTranslation / carouselPrimaryTranslationTarget;
-            };
-
-            // Use addAnimatedFloat so this animation can later be canceled and animate to a
-            // different value in RecentsView.onPrepareGestureEndAnimation.
-            pa.addAnimatedFloat(carouselPrimaryTranslation, 0, carouselPrimaryTranslationTarget,
-                    carouselTranslationInterpolator);
-            pa.addAnimatedFloat(carouselSecondaryTranslation, 0, carouselSecondaryTranslationTarget,
-                    carouselTranslationInterpolator);
-        } else {
-            fullScreenScale = getFullScreenScale();
         }
-        pa.addFloat(recentsViewScale, AnimatedFloat.VALUE, fullScreenScale, 1, interpolator);
+        pa.addFloat(recentsViewScale, AnimatedFloat.VALUE, getFullScreenScale(), 1,
+                interpolator);
     }
 
     /**
@@ -399,7 +350,7 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
     public RectF getCurrentRect() {
         RectF result = getCurrentCropRect();
         mMatrixTmp.set(mMatrix);
-        preDisplayRotation(mOrientationState.getDisplayRotation(), mDp.widthPx, mDp.heightPx,
+        preDisplayRotation(mOrientationState.getDisplayRotation(), mDp.getDeviceProperties().getWidthPx(), mDp.getDeviceProperties().getHeightPx(),
                 mMatrixTmp);
         mMatrixTmp.mapRect(result);
         return result;
@@ -417,15 +368,55 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
     }
 
     /**
+     * Sets a matrix used to transform the position of tasks. If set, this matrix is applied to
+     * the task rect after the task has been scaled and positioned inside the fulltask, but
+     * before scaling and translation of the whole recents view is performed.
+     */
+    public void setTaskRectTransform(@Nullable Matrix taskRectTransform) {
+        mTaskRectTransform = taskRectTransform;
+        if (mTaskRectTransform != null) {
+            // The inverse transform is used to adjust the corner radius of tasks. Since not all
+            // tasks will have a taskRectTransform, we construct it lazily.
+            if (mTaskRectTransformInverse == null) {
+                mTaskRectTransformInverse = new Matrix();
+            }
+            mTaskRectTransform.invert(mTaskRectTransformInverse);
+        }
+    }
+
+    /**
+     * Calculates the crop rect for desktop tasks given the current matrix.
+     */
+    private void calculateDesktopTaskCropRect() {
+        // The approach here is to map a rect that represents the untransformed thumbnail position
+        // using the current matrix. This will give us a rect that can be intersected with
+        // [mFullTaskSize]. Using the intersection, we then compute how much of the task window that
+        // needs to be cropped (which will be nothing if the window is entirely within the desktop).
+        mTempRectF.set(0, 0, mThumbnailPosition.width(), mThumbnailPosition.height());
+        mMatrix.mapRect(mTempRectF);
+
+        float offsetX = mTempRectF.left;
+        float offsetY = mTempRectF.top;
+        float scale = mThumbnailPosition.width() / mTempRectF.width();
+
+        if (mTempRectF.intersect(mFullTaskSize.left, mFullTaskSize.top, mFullTaskSize.right,
+                mFullTaskSize.bottom)) {
+            mTempRectF.offset(-offsetX, -offsetY);
+            mTempRectF.scale(scale);
+            mTempRectF.round(mTmpCropRect);
+        }
+    }
+
+    /**
      * Applies the rotation on the matrix to so that it maps from launcher coordinate space to
      * window coordinate space.
      */
     public void applyWindowToHomeRotation(Matrix matrix) {
-        matrix.postTranslate(mDp.windowX, mDp.windowY);
+        matrix.postTranslate(mDp.getDeviceProperties().getWindowX(), mDp.getDeviceProperties().getWindowY());
         postDisplayRotation(deltaRotation(
                         mOrientationState.getRecentsActivityRotation(),
                         mOrientationState.getDisplayRotation()),
-                mDp.widthPx, mDp.heightPx, matrix);
+                mDp.getDeviceProperties().getWidthPx(), mDp.getDeviceProperties().getHeightPx(), matrix);
     }
 
     /**
@@ -460,7 +451,9 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
             boolean isRtlEnabled = !mIsRecentsRtl;
             mPositionHelper.updateThumbnailMatrix(
                     mThumbnailPosition, mThumbnailData, mTaskRect.width(), mTaskRect.height(),
-                    mDp.isTablet, mOrientationState.getRecentsActivityRotation(), isRtlEnabled);
+                    mDp.getDeviceProperties().isLargeScreen(),
+                    mOrientationState.getRecentsActivityRotation(), isRtlEnabled,
+                    mContext.getResources().getDisplayMetrics().densityDpi);
             mPositionHelper.getMatrix().invert(mInversePositionMatrix);
             if (DEBUG) {
                 Log.d(TAG, " taskRect: " + mTaskRect);
@@ -477,18 +470,29 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
 
         mMatrix.set(mPositionHelper.getMatrix());
 
-        // Apply TaskView matrix: taskRect, translate
+        // Apply TaskView matrix: taskRect, optional transform, translate
         mMatrix.postTranslate(mTaskRect.left, mTaskRect.top);
+        if (mTaskRectTransform != null) {
+            mMatrix.postConcat(mTaskRectTransform);
+
+            // Calculate cropping for desktop tasks. The order is important since it uses the
+            // current matrix. Therefore we calculate it here, after applying the task rect
+            // transform, but before applying scaling/translation that affects the whole
+            // recentsview.
+            if (mIsDesktopTask) {
+                calculateDesktopTaskCropRect();
+            }
+        }
+
         mOrientationState.getOrientationHandler().setPrimary(mMatrix, MATRIX_POST_TRANSLATE,
                 taskPrimaryTranslation.value);
         mOrientationState.getOrientationHandler().setSecondary(mMatrix, MATRIX_POST_TRANSLATE,
                 taskSecondaryTranslation.value);
+        mMatrix.postTranslate(taskGridTranslationX.value, taskGridTranslationY.value);
 
-        mMatrix.postScale(carouselScale.value, carouselScale.value, mPivot.x, mPivot.y);
-        mOrientationState.getOrientationHandler().setPrimary(mMatrix, MATRIX_POST_TRANSLATE,
-                carouselPrimaryTranslation.value);
-        mOrientationState.getOrientationHandler().setSecondary(mMatrix, MATRIX_POST_TRANSLATE,
-                carouselSecondaryTranslation.value);
+        mMatrix.postScale(carouselScale.value, carouselScale.value,
+                mIsRecentsRtl ? mCarouselTaskSize.right : mCarouselTaskSize.left,
+                mCarouselTaskSize.top);
 
         mOrientationState.getOrientationHandler().setPrimary(
                 mMatrix, MATRIX_POST_TRANSLATE, recentsViewScroll.value);
@@ -524,8 +528,8 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
                 + " taskRect: " + mTaskRect
                 + " taskPrimaryT: " + taskPrimaryTranslation.value
                 + " taskSecondaryT: " + taskSecondaryTranslation.value
-                + " carouselPrimaryT: " + carouselPrimaryTranslation.value
-                + " carouselSecondaryT: " + carouselSecondaryTranslation.value
+                + " taskGridTranslationX: " + taskGridTranslationX.value
+                + " taskGridTranslationY: " + taskGridTranslationY.value
                 + " recentsPrimaryT: " + recentsViewPrimaryTranslation.value
                 + " recentsSecondaryT: " + recentsViewSecondaryTranslation.value
                 + " recentsScroll: " + recentsViewScroll.value
@@ -540,14 +544,30 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
                 .setWindowCrop(mTmpCropRect)
                 .setCornerRadius(getCurrentCornerRadius());
 
-        // If mDrawsBelowRecents is unset, no reordering will be enforced.
+        if (mDrawsBelowRecents == null && mDrawAboveOtherApps == null) {
+            // No reordering will be enforced.
+            return;
+        }
+
+        // In shell transitions, the animation leashes are reparented to an animation container
+        // so we can bump layers as needed.
+        int baseLayer = app.prefixOrderIndex - mDesktopTaskIndex;
+        // 1000/2000 are arbitrary numbers to give room for multiple layers.
         if (mDrawsBelowRecents != null) {
-            // In shell transitions, the animation leashes are reparented to an animation container
-            // so we can bump layers as needed.
-            builder.setLayer(mDrawsBelowRecents
-                    // 1000 is an arbitrary number to give room for multiple layers.
-                    ? Integer.MIN_VALUE + 1000 + app.prefixOrderIndex - mDesktopTaskIndex
-                    : Integer.MAX_VALUE - 1000 + app.prefixOrderIndex - mDesktopTaskIndex);
+            baseLayer += mDrawsBelowRecents ? Integer.MIN_VALUE + 2000 :  Integer.MAX_VALUE - 2000;
+        }
+        if (mDrawAboveOtherApps != null && mDrawAboveOtherApps) {
+            baseLayer += 1000;
+        }
+        SurfaceControl overviewOverlay;
+        if (mSizeStrategy instanceof FallbackWindowInterface windowInterface
+                && (overviewOverlay = windowInterface.getOverviewOverlay()) != null
+                && app.taskInfo.getActivityType() != ACTIVITY_TYPE_HOME) {
+            // the Overview surface will live on the overviewOverlayLayer meaning that we
+            // allow taskview simulator be set above/below this layer as needed for animations.
+            builder.setRelativeLayer(overviewOverlay, baseLayer);
+        } else {
+            builder.setLayer(baseLayer);
         }
     }
 
@@ -561,7 +581,21 @@ public class TaskViewSimulator implements TransformParams.BuilderProxy {
         mTempPoint[1] = 0;
         mInversePositionMatrix.mapVectors(mTempPoint);
 
+        // If this task has another transform of it, then its scale also needs to be taken into
+        // consideration for the radius.
+        if (mTaskRectTransform != null && mTaskRectTransformInverse != null) {
+            mTaskRectTransformInverse.mapVectors(mTempPoint);
+        }
+
         // Ideally we should use square-root. This is an optimization as one of the dimension is 0.
         return Math.max(Math.abs(mTempPoint[0]), Math.abs(mTempPoint[1]));
+    }
+
+    /**
+     * Returns the corner radius that is actually visible on screen, once the transforms are applied
+     * to the window.
+     */
+    public float getScaledCornerRadius() {
+        return mMatrix.mapRadius(getCurrentCornerRadius());
     }
 }

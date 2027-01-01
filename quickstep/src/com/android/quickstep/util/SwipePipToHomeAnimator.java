@@ -18,6 +18,7 @@ package com.android.quickstep.util;
 
 import android.animation.Animator;
 import android.animation.RectEvaluator;
+import android.app.PictureInPictureParams;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.pm.ActivityInfo;
@@ -25,8 +26,10 @@ import android.graphics.Matrix;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.util.Log;
+import android.util.Rational;
 import android.view.Surface;
 import android.view.SurfaceControl;
+import android.view.SyncRtSurfaceTransactionApplier;
 import android.view.View;
 import android.window.PictureInPictureSurfaceTransaction;
 
@@ -34,11 +37,12 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.android.internal.jank.Cuj;
+import com.android.internal.jank.InteractionJankMonitor;
 import com.android.launcher3.anim.AnimationSuccessListener;
 import com.android.launcher3.icons.IconProvider;
 import com.android.quickstep.TaskAnimationManager;
 import com.android.systemui.shared.pip.PipSurfaceTransactionHelper;
-import com.android.systemui.shared.system.InteractionJankMonitorWrapper;
+import com.android.wm.shell.common.pip.IPipAnimationListener.PipResources;
 import com.android.wm.shell.shared.pip.PipContentOverlay;
 
 /**
@@ -49,8 +53,6 @@ public class SwipePipToHomeAnimator extends RectFSpringAnim {
     private static final String TAG = "SwipePipToHomeAnimator";
 
     private static final float END_PROGRESS = 1.0f;
-
-    private static final float PIP_ASPECT_RATIO_MISMATCH_THRESHOLD = 0.01f;
 
     private final int mTaskId;
     private final ActivityInfo mActivityInfo;
@@ -63,6 +65,9 @@ public class SwipePipToHomeAnimator extends RectFSpringAnim {
     private final Rect mCurrentBounds = new Rect();
     private final Rect mDestinationBounds = new Rect();
     private final PipSurfaceTransactionHelper mSurfaceTransactionHelper;
+    private final SyncRtSurfaceTransactionApplier mSyncRtSurfaceTransactionApplier;
+    private final InteractionJankMonitor mInteractionJankMonitor;
+    private final boolean mFadeOut;
 
     /**
      * For calculating transform in
@@ -121,9 +126,9 @@ public class SwipePipToHomeAnimator extends RectFSpringAnim {
             @NonNull Rect destinationBounds,
             @RecentsOrientedState.SurfaceRotation int fromRotation,
             @NonNull Rect destinationBoundsTransformed,
-            int cornerRadius,
-            int shadowRadius,
-            @NonNull View view) {
+            @NonNull View view,
+            PipResources pipRes,
+            boolean fadeOut) {
         super(new DefaultSpringConfig(context, null, startBounds,
                 new RectF(destinationBoundsTransformed)));
         mTaskId = taskId;
@@ -135,9 +140,13 @@ public class SwipePipToHomeAnimator extends RectFSpringAnim {
         mDestinationBounds.set(destinationBounds);
         mFromRotation = fromRotation;
         mDestinationBoundsTransformed.set(destinationBoundsTransformed);
-        mSurfaceTransactionHelper = new PipSurfaceTransactionHelper(cornerRadius, shadowRadius);
+        mSurfaceTransactionHelper = new PipSurfaceTransactionHelper(pipRes);
+        mSyncRtSurfaceTransactionApplier = new SyncRtSurfaceTransactionApplier(view);
+        mInteractionJankMonitor = InteractionJankMonitor.getInstance();
+        mFadeOut = fadeOut;
 
-        final float aspectRatio = destinationBounds.width() / (float) destinationBounds.height();
+        final Rational aspectRatio = new Rational(
+                destinationBounds.width(), destinationBounds.height());
         String reasonForCreateOverlay = null; // For debugging purpose.
 
         // Slightly larger app bounds to allow for off by 1 pixel source-rect-hint errors.
@@ -158,20 +167,22 @@ public class SwipePipToHomeAnimator extends RectFSpringAnim {
             // not a valid rectangle to use for cropping app surface
             reasonForCreateOverlay = "Source rect hint exceeds display bounds " + sourceRectHint;
             sourceRectHint.setEmpty();
-        } else if (Math.abs(
-                aspectRatio - (sourceRectHint.width() / (float) sourceRectHint.height()))
-                > PIP_ASPECT_RATIO_MISMATCH_THRESHOLD) {
-            // The source rect hint does not aspect ratio
-            reasonForCreateOverlay = "Source rect hint does not match aspect ratio "
-                    + sourceRectHint + " aspect ratio " + aspectRatio;
-            sourceRectHint.setEmpty();
+        } else {
+            final Rational srcAspectRatio = new Rational(
+                    sourceRectHint.width(), sourceRectHint.height());
+            if (!PictureInPictureParams.isSameAspectRatio(destinationBounds, srcAspectRatio)) {
+                // The aspect ratio of destination bounds does not match source rect hint.
+                // We use the aspect ratio of source rect hint to check against destination bounds
+                // here to avoid upscaling error.
+                reasonForCreateOverlay = "Source rect hint:" + sourceRectHint
+                        + " does not match destination bounds:" + destinationBounds;
+                sourceRectHint.setEmpty();
+            }
         }
 
         if (sourceRectHint.isEmpty()) {
-            mSourceRectHint.set(getEnterPipWithOverlaySrcRectHint(appBounds, aspectRatio));
-            // Create a new overlay layer. We do not call detach on this instance, it's propagated
-            // to other classes like PipTaskOrganizer / RecentsAnimationController to complete
-            // the cleanup.
+            mSourceRectHint.set(
+                    getEnterPipWithOverlaySrcRectHint(appBounds, aspectRatio.floatValue()));
             mPipContentOverlay = new PipContentOverlay.PipAppIconOverlay(view.getContext(),
                     mAppBounds, mDestinationBounds,
                     new IconProvider(context).getIcon(mActivityInfo), appIconSizePx);
@@ -189,19 +200,20 @@ public class SwipePipToHomeAnimator extends RectFSpringAnim {
         addAnimatorListener(new AnimationSuccessListener() {
             @Override
             public void onAnimationStart(Animator animation) {
-                InteractionJankMonitorWrapper.begin(view, Cuj.CUJ_LAUNCHER_APP_CLOSE_TO_PIP);
+                mInteractionJankMonitor.begin(mLeash, context, view.getHandler(),
+                        Cuj.CUJ_LAUNCHER_APP_CLOSE_TO_PIP);
                 super.onAnimationStart(animation);
             }
 
             @Override
             public void onAnimationCancel(Animator animation) {
                 super.onAnimationCancel(animation);
-                InteractionJankMonitorWrapper.cancel(Cuj.CUJ_LAUNCHER_APP_CLOSE_TO_PIP);
+                mInteractionJankMonitor.cancel(Cuj.CUJ_LAUNCHER_APP_CLOSE_TO_PIP);
             }
 
             @Override
             public void onAnimationSuccess(Animator animator) {
-                InteractionJankMonitorWrapper.end(Cuj.CUJ_LAUNCHER_APP_CLOSE_TO_PIP);
+                mInteractionJankMonitor.end(Cuj.CUJ_LAUNCHER_APP_CLOSE_TO_PIP);
             }
 
             @Override
@@ -236,11 +248,13 @@ public class SwipePipToHomeAnimator extends RectFSpringAnim {
 
     private void onAnimationUpdate(RectF currentRect, float progress) {
         if (mHasAnimationEnded) return;
-        final SurfaceControl.Transaction tx =
-                PipSurfaceTransactionHelper.newSurfaceControlTransaction();
+        final SurfaceControl.Transaction tx = new SurfaceControl.Transaction();
         mHomeToWindowPositionMap.mapRect(mCurrentBoundsF, currentRect);
         onAnimationUpdate(tx, mCurrentBoundsF, progress);
-        tx.apply();
+        SyncRtSurfaceTransactionApplier.SurfaceParams surfaceParams =
+                new SyncRtSurfaceTransactionApplier.SurfaceParams.Builder(mLeash)
+                        .withMergeTransaction(tx).build();
+        mSyncRtSurfaceTransactionApplier.scheduleApply(surfaceParams);
     }
 
     private PictureInPictureSurfaceTransaction onAnimationUpdate(SurfaceControl.Transaction tx,
@@ -248,6 +262,9 @@ public class SwipePipToHomeAnimator extends RectFSpringAnim {
         currentRect.round(mCurrentBounds);
         if (mPipContentOverlay != null) {
             mPipContentOverlay.onAnimationUpdate(tx, mCurrentBounds, progress);
+        }
+        if (mFadeOut) {
+            tx.setAlpha(mLeash, 1 - progress);
         }
         return onAnimationScaleAndCrop(progress, tx, mCurrentBounds);
     }
@@ -352,9 +369,9 @@ public class SwipePipToHomeAnimator extends RectFSpringAnim {
         private Matrix mHomeToWindowPositionMap;
         private RectF mStartBounds;
         private Rect mDestinationBounds;
-        private int mCornerRadius;
-        private int mShadowRadius;
+        private PipResources mPipRes;
         private View mAttachedView;
+        private boolean mFadeOut = false;
         private @RecentsOrientedState.SurfaceRotation int mFromRotation = Surface.ROTATION_0;
         private final Rect mDestinationBoundsTransformed = new Rect();
 
@@ -408,13 +425,11 @@ public class SwipePipToHomeAnimator extends RectFSpringAnim {
             return this;
         }
 
-        public Builder setCornerRadius(int cornerRadius) {
-            mCornerRadius = cornerRadius;
-            return this;
-        }
-
-        public Builder setShadowRadius(int shadowRadius) {
-            mShadowRadius = shadowRadius;
+        /**
+         * Sets the {@link PipResources} for the animator.
+         */
+        public Builder setPipResources(PipResources res) {
+            mPipRes = res;
             return this;
         }
 
@@ -451,6 +466,11 @@ public class SwipePipToHomeAnimator extends RectFSpringAnim {
             return this;
         }
 
+        public Builder setFadeOut(boolean fadeOut) {
+            mFadeOut = fadeOut;
+            return this;
+        }
+
         public SwipePipToHomeAnimator build() {
             if (mDestinationBoundsTransformed.isEmpty()) {
                 mDestinationBoundsTransformed.set(mDestinationBounds);
@@ -471,7 +491,7 @@ public class SwipePipToHomeAnimator extends RectFSpringAnim {
                     mLeash, mSourceRectHint, mAppBounds,
                     mHomeToWindowPositionMap, mStartBounds, mDestinationBounds,
                     mFromRotation, mDestinationBoundsTransformed,
-                    mCornerRadius, mShadowRadius, mAttachedView);
+                    mAttachedView, mPipRes, mFadeOut);
         }
     }
 

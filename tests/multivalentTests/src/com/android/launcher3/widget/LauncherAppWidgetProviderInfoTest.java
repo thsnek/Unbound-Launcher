@@ -15,15 +15,9 @@
  */
 package com.android.launcher3.widget;
 
-import static androidx.test.core.app.ApplicationProvider.getApplicationContext;
-
 import static com.google.common.truth.Truth.assertThat;
 
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doAnswer;
-
 import android.appwidget.AppWidgetHostView;
-import android.content.Context;
 import android.graphics.Point;
 import android.graphics.Rect;
 
@@ -32,16 +26,15 @@ import androidx.test.filters.SmallTest;
 
 import com.android.launcher3.DeviceProfile;
 import com.android.launcher3.InvariantDeviceProfile;
-import com.android.launcher3.LauncherAppState;
+import com.android.launcher3.deviceprofile.WorkspaceProfile;
+import com.android.launcher3.util.SandboxApplication;
 
-import org.junit.Before;
+import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.Mockito;
 
-import java.util.ArrayList;
 import java.util.Collections;
-import java.util.List;
 
 @SmallTest
 @RunWith(AndroidJUnit4.class)
@@ -52,12 +45,7 @@ public final class LauncherAppWidgetProviderInfoTest {
     private static final int NUM_OF_COLS = 4;
     private static final int NUM_OF_ROWS = 5;
 
-    private Context mContext;
-
-    @Before
-    public void setUp() {
-        mContext = getApplicationContext();
-    }
+    @Rule public SandboxApplication mContext = new SandboxApplication();
 
     @Test
     public void initSpans_minWidthSmallerThanCellWidth_shouldInitializeSpansToOne() {
@@ -161,7 +149,8 @@ public final class LauncherAppWidgetProviderInfoTest {
         AppWidgetHostView.getDefaultPaddingForWidget(mContext, null, padding);
         int maxPadding = Math.max(Math.max(padding.left, padding.right),
                 Math.max(padding.top, padding.bottom));
-        dp.cellLayoutBorderSpacePx.x = dp.cellLayoutBorderSpacePx.y = maxPadding + 1;
+        dp.getWorkspaceProfile().getCellLayoutBorderSpacePx().x =
+                dp.getWorkspaceProfile().getCellLayoutBorderSpacePx().y = maxPadding + 1;
 
         LauncherAppWidgetProviderInfo info = new LauncherAppWidgetProviderInfo();
         info.minWidth = CELL_SIZE * 3;
@@ -183,7 +172,8 @@ public final class LauncherAppWidgetProviderInfoTest {
         AppWidgetHostView.getDefaultPaddingForWidget(mContext, null, padding);
         int maxPadding = Math.max(Math.max(padding.left, padding.right),
                 Math.max(padding.top, padding.bottom));
-        dp.cellLayoutBorderSpacePx.x = dp.cellLayoutBorderSpacePx.y = maxPadding - 1;
+        dp.getWorkspaceProfile().getCellLayoutBorderSpacePx().x =
+                dp.getWorkspaceProfile().getCellLayoutBorderSpacePx().y = maxPadding - 1;
         LauncherAppWidgetProviderInfo info = new LauncherAppWidgetProviderInfo();
         info.minWidth = CELL_SIZE * 3;
         info.minHeight = CELL_SIZE * 3;
@@ -256,21 +246,17 @@ public final class LauncherAppWidgetProviderInfoTest {
     }
 
     private InvariantDeviceProfile createIDP() {
-        DeviceProfile dp = LauncherAppState.getIDP(mContext)
-                .getDeviceProfile(mContext).copy(mContext);
-        DeviceProfile profile = Mockito.spy(dp);
-        doAnswer(i -> {
-            ((Point) i.getArgument(0)).set(CELL_SIZE, CELL_SIZE);
-            return null;
-        }).when(profile).getCellSize(any(Point.class));
-        Mockito.when(profile.getCellSize()).thenReturn(new Point(CELL_SIZE, CELL_SIZE));
-        profile.cellLayoutBorderSpacePx = new Point(SPACE_SIZE, SPACE_SIZE);
-        profile.widgetPadding.setEmpty();
+        InvariantDeviceProfile idp = InvariantDeviceProfile.INSTANCE.get(mContext);
 
-        InvariantDeviceProfile idp = new InvariantDeviceProfile();
-        List<DeviceProfile> supportedProfiles = new ArrayList<>(idp.supportedProfiles);
-        supportedProfiles.add(profile);
-        idp.supportedProfiles = Collections.unmodifiableList(supportedProfiles);
+        DeviceProfile dp = idp.getDeviceProfile(mContext).copy();
+        DeviceProfile profile = Mockito.spy(dp);
+        WorkspaceProfile workspaceProfile = Mockito.spy(dp.getWorkspaceProfile());
+        Mockito.when(profile.getWorkspaceProfile()).thenReturn(workspaceProfile);
+        Mockito.when(workspaceProfile.getCellSize()).thenReturn(new Point(CELL_SIZE, CELL_SIZE));
+        profile.getWorkspaceProfile().getCellLayoutBorderSpacePx().set(SPACE_SIZE, SPACE_SIZE);
+        profile.getWorkspaceProfile().getWidgetPadding().setEmpty();
+
+        idp.supportedProfiles = Collections.singletonList(profile);
         idp.numColumns = NUM_OF_COLS;
         idp.numRows = NUM_OF_ROWS;
         return idp;

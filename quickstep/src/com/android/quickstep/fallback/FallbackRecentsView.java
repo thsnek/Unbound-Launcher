@@ -26,75 +26,65 @@ import android.animation.AnimatorSet;
 import android.content.Context;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
+import android.view.ViewGroup;
 
 import androidx.annotation.Nullable;
 
-import com.android.launcher3.AbstractFloatingView;
-import com.android.launcher3.Flags;
-import com.android.launcher3.anim.AnimatorPlaybackController;
-import com.android.launcher3.anim.PendingAnimation;
-import com.android.launcher3.config.FeatureFlags;
 import com.android.launcher3.desktop.DesktopRecentsTransitionController;
 import com.android.launcher3.logging.StatsLogManager;
+import com.android.launcher3.statehandlers.DesktopVisibilityController;
 import com.android.launcher3.statemanager.StateManager;
 import com.android.launcher3.statemanager.StateManager.StateListener;
 import com.android.launcher3.statemanager.StatefulContainer;
 import com.android.launcher3.util.SplitConfigurationOptions;
 import com.android.launcher3.util.SplitConfigurationOptions.SplitSelectSource;
-import com.android.quickstep.BaseContainerInterface;
-import com.android.quickstep.FallbackActivityInterface;
-import com.android.quickstep.FallbackWindowInterface;
 import com.android.quickstep.GestureState;
-import com.android.quickstep.RotationTouchHelper;
+import com.android.quickstep.RemoteTargetGluer.RemoteTargetHandle;
+import com.android.quickstep.split.SplitSelectStateController;
 import com.android.quickstep.util.GroupTask;
-import com.android.quickstep.util.SplitSelectStateController;
-import com.android.quickstep.util.TaskViewSimulator;
+import com.android.quickstep.util.SingleTask;
+import com.android.quickstep.util.SurfaceTransactionApplier;
 import com.android.quickstep.views.OverviewActionsView;
+import com.android.quickstep.views.RecentsDismissUtils;
 import com.android.quickstep.views.RecentsView;
 import com.android.quickstep.views.RecentsViewContainer;
+import com.android.quickstep.views.TaskContainer;
 import com.android.quickstep.views.TaskView;
+import com.android.quickstep.window.RecentsWindowManager;
 import com.android.systemui.shared.recents.model.Task;
+import com.android.wm.shell.shared.GroupedTaskInfo;
+
+import kotlin.Unit;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-public class FallbackRecentsView<CONTAINER_TYPE extends Context & RecentsViewContainer
+public abstract class FallbackRecentsView<CONTAINER_TYPE extends Context & RecentsViewContainer
         & StatefulContainer<RecentsState>> extends RecentsView<CONTAINER_TYPE, RecentsState>
         implements StateListener<RecentsState> {
-
-    private static final int TASK_DISMISS_DURATION = 150;
 
     @Nullable
     private Task mHomeTask;
 
-    public FallbackRecentsView(Context context, AttributeSet attrs) {
-        this(context, attrs, 0);
-    }
-
     public FallbackRecentsView(Context context, AttributeSet attrs, int defStyleAttr) {
-        super(context, attrs, defStyleAttr, getContainerInterface());
+        super(context, attrs, defStyleAttr);
         mContainer.getStateManager().addStateListener(this);
-    }
-
-    private static BaseContainerInterface<RecentsState, ?> getContainerInterface() {
-        return (Flags.enableFallbackOverviewInWindow() || Flags.enableLauncherOverviewInWindow())
-                ? FallbackWindowInterface.getInstance()
-                : FallbackActivityInterface.INSTANCE;
     }
 
     @Override
     public void init(OverviewActionsView actionsView, SplitSelectStateController splitController,
-            @Nullable DesktopRecentsTransitionController desktopRecentsTransitionController) {
-        super.init(actionsView, splitController, desktopRecentsTransitionController);
+            @Nullable DesktopRecentsTransitionController desktopRecentsTransitionController,
+            SurfaceTransactionApplier surfaceTransactionApplier,
+            @Nullable ViewGroup emptyRecentsMessageView) {
+        super.init(actionsView, splitController, desktopRecentsTransitionController,
+                surfaceTransactionApplier, emptyRecentsMessageView);
+        if (mContainer instanceof RecentsWindowManager) {
+            // These will be set during the state transition to DEFAULT
+            return;
+        }
         setOverviewStateEnabled(true);
         setOverlayEnabled(true);
-    }
-
-    @Override
-    protected void handleStartHome(boolean animated) {
-        mContainer.startHome();
-        AbstractFloatingView.closeAllOpenViews(mContainer, mContainer.isStarted());
     }
 
     @Override
@@ -112,12 +102,13 @@ public class FallbackRecentsView<CONTAINER_TYPE extends Context & RecentsViewCon
      * to the home task. This allows us to handle quick-switch similarly to a quick-switching
      * from a foreground task.
      */
-    public void onGestureAnimationStartOnHome(Task[] homeTask,
-            RotationTouchHelper rotationTouchHelper) {
+    public void onGestureAnimationStartOnHome(GroupedTaskInfo homeTaskInfo) {
         // TODO(b/195607777) General fallback love, but this might be correct
         //  Home task should be defined as the front-most task info I think?
-        mHomeTask = homeTask.length > 0 ? homeTask[0] : null;
-        onGestureAnimationStart(homeTask, rotationTouchHelper);
+        if (homeTaskInfo != null) {
+            mHomeTask = Task.from(homeTaskInfo.getTaskInfo1());
+        }
+        onGestureAnimationStart(homeTaskInfo);
     }
 
     /**
@@ -127,19 +118,23 @@ public class FallbackRecentsView<CONTAINER_TYPE extends Context & RecentsViewCon
      */
     @Override
     public void onPrepareGestureEndAnimation(
-            @Nullable AnimatorSet animatorSet, GestureState.GestureEndTarget endTarget,
-            TaskViewSimulator[] taskViewSimulators) {
-        super.onPrepareGestureEndAnimation(animatorSet, endTarget, taskViewSimulators);
-        if (mHomeTask != null && endTarget == RECENTS && animatorSet != null) {
-            TaskView tv = getTaskViewByTaskId(mHomeTask.key.id);
-            if (tv != null) {
-                PendingAnimation pa = new PendingAnimation(TASK_DISMISS_DURATION);
-                createTaskDismissAnimation(pa, tv, true, false,
-                        TASK_DISMISS_DURATION, false /* dismissingForSplitSelection*/);
-                pa.addEndListener(e -> setCurrentTask(-1));
-                AnimatorPlaybackController controller = pa.createPlaybackController();
-                controller.dispatchOnStart();
-                animatorSet.play(controller.getAnimationPlayer());
+            AnimatorSet animatorSet, GestureState.GestureEndTarget endTarget,
+            RemoteTargetHandle[] remoteTargetHandles, boolean isHandlingAtomicEvent) {
+        super.onPrepareGestureEndAnimation(animatorSet, endTarget, remoteTargetHandles,
+                isHandlingAtomicEvent);
+        if (mHomeTask != null && endTarget == RECENTS) {
+            TaskView homeTaskView = getTaskViewByTaskId(mHomeTask.key.id);
+            if (homeTaskView != null) {
+                RecentsDismissUtils.SpringSet dismissSpringSet =
+                        mDismissUtils.createTaskDismissSpringAnimation(homeTaskView,
+                                false /* removeTask */, false /* isSplitSelection */);
+                if (dismissSpringSet != null) {
+                    dismissSpringSet.addEndListener(() -> {
+                        setCurrentTask(-1);
+                        return Unit.INSTANCE;
+                    });
+                    mDismissUtils.play(animatorSet, dismissSpringSet);
+                }
             }
         }
     }
@@ -171,26 +166,24 @@ public class FallbackRecentsView<CONTAINER_TYPE extends Context & RecentsViewCon
     }
 
     @Override
-    protected boolean shouldAddStubTaskView(Task[] runningTasks) {
-        if (runningTasks.length > 1) {
+    protected boolean shouldAvoidAddingStubTaskView(GroupedTaskInfo groupedTaskInfo) {
+        if (!groupedTaskInfo.isBaseType(GroupedTaskInfo.TYPE_FULLSCREEN)) {
             // can't be in split screen w/ home task
-            return super.shouldAddStubTaskView(runningTasks);
+            return super.shouldAvoidAddingStubTaskView(groupedTaskInfo);
         }
 
-        Task runningTask = runningTasks[0];
-        if (mHomeTask != null && runningTask != null
-                && mHomeTask.key.id == runningTask.key.id
-                && getTaskViewCount() == 0 && mLoadPlanEverApplied) {
+        if (mHomeTask != null && groupedTaskInfo.containsTask(mHomeTask.key.id) && !hasTaskViews()
+                && mLoadPlanEverApplied) {
             // Do not add a stub task if we are running over home with empty recents, so that we
             // show the empty recents message instead of showing a stub task and later removing it.
-            // Ignore empty task signal if applyLoadPlan has never run.
-            return false;
+            // Ignore empty task signal if [applyLoadPlan] has never run.
+            return true;
         }
-        return super.shouldAddStubTaskView(runningTasks);
+        return super.shouldAvoidAddingStubTaskView(groupedTaskInfo);
     }
 
     @Override
-    protected void applyLoadPlan(List<GroupTask> taskGroups) {
+    protected void applyLoadPlan(List<GroupTask> taskGroups, int taskListChangeId) {
         // When quick-switching on 3p-launcher, we add a "stub" tile corresponding to Launcher
         // as well. This tile is never shown as we have setCurrentTaskHidden, but allows use to
         // track the index of the next task appropriately, as if we are switching on any other app.
@@ -210,11 +203,11 @@ public class FallbackRecentsView<CONTAINER_TYPE extends Context & RecentsViewCon
             if (!found) {
                 ArrayList<GroupTask> newList = new ArrayList<>(taskGroups.size() + 1);
                 newList.addAll(taskGroups);
-                newList.add(new GroupTask(mHomeTask, null, null));
+                newList.add(new SingleTask(mHomeTask));
                 taskGroups = newList;
             }
         }
-        super.applyLoadPlan(taskGroups);
+        super.applyLoadPlan(taskGroups, taskListChangeId);
     }
 
     @Override
@@ -239,17 +232,19 @@ public class FallbackRecentsView<CONTAINER_TYPE extends Context & RecentsViewCon
     }
 
     @Override
-    public void initiateSplitSelect(TaskView taskView,
+    public void initiateSplitSelect(TaskContainer taskContainer,
             @SplitConfigurationOptions.StagePosition int stagePosition,
             StatsLogManager.EventEnum splitEvent) {
-        super.initiateSplitSelect(taskView, stagePosition, splitEvent);
+        super.initiateSplitSelect(taskContainer, stagePosition, splitEvent);
         mContainer.getStateManager().goToState(OVERVIEW_SPLIT_SELECT);
     }
 
     @Override
     public void onStateTransitionStart(RecentsState toState) {
-        setOverviewStateEnabled(true);
-        setOverviewGridEnabled(toState.displayOverviewTasksAsGrid(mContainer.getDeviceProfile()));
+        setOverviewStateEnabled(toState.isRecentsViewVisible());
+        if (toState.displayOverviewTasksAsGrid(mContainer.getDeviceProfile())) {
+            setOverviewGridEnabled(true);
+        }
         setOverviewFullscreenEnabled(toState.isFullScreen());
         if (toState == MODAL_TASK) {
             setOverviewSelectEnabled(true);
@@ -257,19 +252,25 @@ public class FallbackRecentsView<CONTAINER_TYPE extends Context & RecentsViewCon
             resetModalVisuals();
         }
 
-        // Set border after select mode changes to avoid showing border during state transition
-        if (!toState.isRecentsViewVisible() || toState == MODAL_TASK) {
+        resetShareUIState();
+
+        // Set border state changes to avoid showing border during state transitions
+        if (!toState.isRecentsViewVisible() || toState == MODAL_TASK
+                || toState == OVERVIEW_SPLIT_SELECT) {
             setTaskBorderEnabled(false);
         }
 
         setFreezeViewVisibility(true);
-        if (mContainer.getDesktopVisibilityController() != null) {
-            mContainer.getDesktopVisibilityController().onLauncherStateChanged(toState);
-        }
     }
 
     @Override
     public void onStateTransitionComplete(RecentsState finalState) {
+        mUtils.onStateTransitionComplete(finalState);
+        DesktopVisibilityController.INSTANCE.get(mContainer).onLauncherStateChanged(
+                mContainer.getDisplayId(), finalState);
+        if (!finalState.displayOverviewTasksAsGrid(mContainer.getDeviceProfile())) {
+            setOverviewGridEnabled(false);
+        }
         if (!finalState.isRecentsViewVisible()) {
             // Clean-up logic that occurs when recents is no longer in use/visible.
             reset();
@@ -286,18 +287,7 @@ public class FallbackRecentsView<CONTAINER_TYPE extends Context & RecentsViewCon
         }
 
         if (finalState != OVERVIEW_SPLIT_SELECT) {
-            if (FeatureFlags.enableSplitContextually()) {
-                mSplitSelectStateController.resetState();
-            } else {
-                resetFromSplitSelectionState();
-            }
-        }
-
-        // disabling this so app icons aren't drawn on top of recent tasks.
-        if (isOverlayEnabled && !(Flags.enableFallbackOverviewInWindow()
-                || Flags.enableLauncherOverviewInWindow())) {
-            runActionOnRemoteHandles(remoteTargetHandle ->
-                    remoteTargetHandle.getTaskViewSimulator().setDrawsBelowRecents(true));
+            mSplitSelectStateController.resetState();
         }
     }
 
@@ -325,12 +315,11 @@ public class FallbackRecentsView<CONTAINER_TYPE extends Context & RecentsViewCon
 
     @Override
     public boolean canLaunchFullscreenTask() {
+        // On external displays, the container is RecentsWindowManager and its state can be stale.
+        // Query `isSplitSelectionActive` directly for the current split selection status.
+        if (mContainer instanceof RecentsWindowManager) {
+            return !isSplitSelectionActive();
+        }
         return !mContainer.isInState(OVERVIEW_SPLIT_SELECT);
-    }
-
-    /** Returns if app pairs are supported in this launcher. */
-    @Override
-    public boolean supportsAppPairs() {
-        return false;
     }
 }

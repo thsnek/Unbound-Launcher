@@ -20,15 +20,16 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color.TRANSPARENT
+import android.graphics.drawable.Drawable
 import android.util.AttributeSet
 import androidx.core.view.setPadding
 import com.android.launcher3.R
 import com.android.launcher3.Utilities.dpToPx
 import com.android.launcher3.taskbar.TaskbarActivityContext
 import com.android.launcher3.taskbar.TaskbarViewCallbacks
-import com.android.launcher3.util.DisplayController
 import com.android.launcher3.views.ActivityContext
 import com.android.launcher3.views.IconButtonView
+import com.android.wm.shell.Flags
 
 /** Taskbar divider view container for customizable taskbar. */
 class TaskbarDividerContainer
@@ -39,27 +40,40 @@ constructor(context: Context, attrs: AttributeSet? = null, defStyleAttr: Int = 0
 
     override val spaceNeeded: Int
         get() {
-            return dpToPx(activityContext.taskbarSpecsEvaluator.taskbarIconSize.size.toFloat())
+            return taskbarIconViewSize
         }
+    override val taskbarIconViewSize =
+        dpToPx(activityContext.taskbarSpecsEvaluator.taskbarIconTouchSize, activityContext)
+
+    override val taskbarIconViewPadding =
+        dpToPx(activityContext.taskbarSpecsEvaluator.taskbarIconPadding, activityContext)
 
     init {
         contentDescription = context.getString(R.string.taskbar_divider_a11y_title)
         setUpIcon()
     }
 
-    @SuppressLint("UseCompatLoadingForDrawables")
     fun setUpIcon() {
         backgroundTintList = ColorStateList.valueOf(TRANSPARENT)
-        val drawable = resources.getDrawable(R.drawable.taskbar_divider_button)
+        val drawable = getTaskbarDividerIcon()
+        setPadding(taskbarIconViewPadding)
         setIconDrawable(drawable)
-        if (!DisplayController.isTransientTaskbar(context)) {
-            setPadding(dpToPx(activityContext.taskbarSpecsEvaluator.taskbarIconPadding.toFloat()))
+        width = spaceNeeded
+        height = spaceNeeded
+    }
+
+    @SuppressLint("UseCompatLoadingForDrawables")
+    fun getTaskbarDividerIcon(): Drawable {
+        return if (Flags.enableGsf()) {
+            resources.getDrawable(R.drawable.taskbar_divider_button_expressive_theme)
+        } else {
+            resources.getDrawable(R.drawable.taskbar_divider_button)
         }
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    fun setUpCallbacks(callbacks: TaskbarViewCallbacks) {
-        setOnLongClickListener(callbacks.taskbarDividerLongClickListener)
-        setOnTouchListener(callbacks.taskbarDividerRightClickListener)
+    fun setUpCallbacks(callbacks: TaskbarViewCallbacks?) {
+        setOnLongClickListener(callbacks?.taskbarDividerLongClickListener)
+        setOnTouchListener(callbacks?.taskbarDividerRightClickListener)
     }
 }

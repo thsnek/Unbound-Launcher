@@ -17,13 +17,16 @@
 package com.android.quickstep.recents.data
 
 import android.os.UserHandle
-import com.android.quickstep.TaskThumbnailCache.HighResLoadingState.HighResLoadingStateChangedCallback
+import android.util.Log
+import com.android.launcher3.Flags.enableLowResThumbnailPreloading
+import com.android.quickstep.HighResLoadingState.HighResLoadingStateChangedCallback
 import com.android.quickstep.recents.data.TaskVisualsChangedDelegate.TaskIconChangedCallback
 import com.android.quickstep.recents.data.TaskVisualsChangedDelegate.TaskThumbnailChangedCallback
 import com.android.quickstep.util.TaskVisualsChangeListener
 import com.android.systemui.shared.recents.model.Task
 import com.android.systemui.shared.recents.model.ThumbnailData
 import java.util.concurrent.ConcurrentHashMap
+import javax.inject.Inject
 
 /** Delegates the checking of task visuals (thumbnails, high res changes, icons) */
 interface TaskVisualsChangedDelegate :
@@ -58,11 +61,13 @@ interface TaskVisualsChangedDelegate :
         fun onTaskThumbnailChanged(thumbnailData: ThumbnailData?)
 
         /** Informs the listener that the default resolution for loading thumbnails has changed */
-        fun onHighResLoadingStateChanged()
+        fun onHighResLoadingStateChanged(highResEnabled: Boolean)
     }
 }
 
-class TaskVisualsChangedDelegateImpl(
+class TaskVisualsChangedDelegateImpl
+@Inject
+constructor(
     private val taskVisualsChangeNotifier: TaskVisualsChangeNotifier,
     private val highResLoadingStateNotifier: HighResLoadingStateNotifier,
 ) : TaskVisualsChangedDelegate {
@@ -91,8 +96,11 @@ class TaskVisualsChangedDelegateImpl(
     }
 
     override fun onHighResLoadingStateChanged(enabled: Boolean) {
+        if (enableLowResThumbnailPreloading()) return
+
+        Log.d(TAG, "onHighResLoadingStateChanged(enabled = $enabled)")
         taskThumbnailChangedCallbacks.values.forEach { (_, callback) ->
-            callback.onHighResLoadingStateChanged()
+            callback.onHighResLoadingStateChanged(enabled)
         }
     }
 
@@ -141,5 +149,9 @@ class TaskVisualsChangedDelegateImpl(
                 highResLoadingStateNotifier.addCallback(this)
             }
         }
+    }
+
+    companion object {
+        const val TAG = "TaskVisualsChangedDelegateImpl"
     }
 }

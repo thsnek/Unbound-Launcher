@@ -19,31 +19,26 @@ package com.android.launcher3.widget
 import android.content.Context
 import com.android.launcher3.BuildConfig
 import com.android.launcher3.Launcher
-import com.android.launcher3.LauncherAppState
 import com.android.launcher3.backuprestore.LauncherRestoreEventLogger.RestoreError
+import com.android.launcher3.dagger.ApplicationContext
 import com.android.launcher3.logging.FileLog
 import com.android.launcher3.model.data.LauncherAppWidgetInfo
-import com.android.launcher3.qsb.QsbContainerView
+import javax.inject.Inject
+import javax.inject.Named
 
 /** Utility class for handling widget inflation taking into account all the restore state updates */
-class WidgetInflater(private val context: Context) {
+class WidgetInflater
+@Inject
+constructor(
+    @ApplicationContext private val context: Context,
+    @Named("SAFE_MODE") private val isSafeModeEnabled: Boolean,
+) {
 
     private val widgetHelper = WidgetManagerHelper(context)
 
     fun inflateAppWidget(item: LauncherAppWidgetInfo): InflationResult {
-        if (item.hasOptionFlag(LauncherAppWidgetInfo.OPTION_SEARCH_WIDGET)) {
-            item.providerName = QsbContainerView.getSearchComponentName(context)
-            if (item.providerName == null) {
-                return InflationResult(
-                    TYPE_DELETE,
-                    reason = "search widget removed because search component cannot be found",
-                    restoreErrorType = RestoreError.NO_SEARCH_WIDGET,
-                )
-            }
-        }
-        if (LauncherAppState.INSTANCE.get(context).isSafeModeEnabled) {
-            return InflationResult(TYPE_PENDING)
-        }
+        if (isSafeModeEnabled) return InflationResult(TYPE_PENDING)
+
         val appWidgetInfo: LauncherAppWidgetProviderInfo?
         var removalReason = ""
         @RestoreError var logReason = RestoreError.OTHER_WIDGET_INFLATION_FAIL
@@ -82,6 +77,13 @@ class WidgetInflater(private val context: Context) {
                     logReason = RestoreError.INVALID_WIDGET_ID
                 }
             }
+        }
+
+        // Use requested spans instead of the default widget size for the grid.
+        // See b/408934352
+        if (appWidgetInfo != null) {
+            appWidgetInfo.spanX = item.spanX
+            appWidgetInfo.spanY = item.spanY
         }
 
         // If the provider is ready, but the widget is not yet restored, try to restore it.

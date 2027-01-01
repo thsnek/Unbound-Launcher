@@ -19,15 +19,18 @@ import static android.view.MotionEvent.ACTION_HOVER_ENTER;
 import static android.view.MotionEvent.ACTION_HOVER_EXIT;
 import static android.view.View.ALPHA;
 
+import static com.android.launcher3.AbstractFloatingView.TYPE_ACTION_POPUP;
 import static com.android.launcher3.AbstractFloatingView.TYPE_FOLDER;
 import static com.android.launcher3.taskbar.TaskbarAutohideSuspendController.FLAG_AUTOHIDE_SUSPEND_HOVERING_ICONS;
 
 import android.animation.AnimatorSet;
 import android.animation.ObjectAnimator;
 import android.graphics.Rect;
+import android.text.TextUtils;
 import android.view.ContextThemeWrapper;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 
 import com.android.launcher3.AbstractFloatingView;
 import com.android.launcher3.BubbleTextView;
@@ -46,28 +49,16 @@ public class TaskbarHoverToolTipController implements View.OnHoverListener {
     private static final int HOVER_TOOL_TIP_REVEAL_DURATION = 15;
 
     private final TaskbarActivityContext mActivity;
-    private final TaskbarView mTaskbarView;
+    private final ViewGroup mContainer;
     private final View mHoverView;
     private final ArrowTipView mHoverToolTipView;
-    private final String mToolTipText;
     private final int mYOffset;
 
-    public TaskbarHoverToolTipController(TaskbarActivityContext activity, TaskbarView taskbarView,
+    public TaskbarHoverToolTipController(TaskbarActivityContext activity, ViewGroup container,
             View hoverView) {
         mActivity = activity;
-        mTaskbarView = taskbarView;
+        mContainer = container;
         mHoverView = hoverView;
-
-        if (mHoverView instanceof BubbleTextView) {
-            mToolTipText = ((BubbleTextView) mHoverView).getText().toString();
-        } else if (mHoverView instanceof FolderIcon
-                && ((FolderIcon) mHoverView).mInfo.title != null) {
-            mToolTipText = ((FolderIcon) mHoverView).mInfo.title.toString();
-        } else if (mHoverView instanceof AppPairIcon) {
-            mToolTipText = ((AppPairIcon) mHoverView).getTitleTextView().getText().toString();
-        } else {
-            mToolTipText = null;
-        }
 
         ContextThemeWrapper arrowContextWrapper = new ContextThemeWrapper(mActivity,
                 R.style.ArrowTipTaskbarStyle);
@@ -92,29 +83,33 @@ public class TaskbarHoverToolTipController implements View.OnHoverListener {
         mHoverToolTipView.addOnLayoutChangeListener(
                 (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
                     mHoverToolTipView.setPivotY(bottom);
-                    mHoverToolTipView.setY(mTaskbarView.getTop() - mYOffset - (bottom - top));
+                    mHoverToolTipView.setY(mContainer.getTop() - mYOffset - (bottom - top));
                 });
     }
 
     @Override
     public boolean onHover(View v, MotionEvent event) {
-        boolean isFolderOpen = AbstractFloatingView.hasOpenView(mActivity, TYPE_FOLDER);
         // If hover leaves a taskbar icon animate the tooltip closed.
         if (event.getAction() == ACTION_HOVER_EXIT) {
             mHoverToolTipView.close(/* animate= */ false);
             mActivity.setAutohideSuspendFlag(FLAG_AUTOHIDE_SUSPEND_HOVERING_ICONS, false);
-        } else if (!isFolderOpen && event.getAction() == ACTION_HOVER_ENTER) {
-            // Do not reveal if any floating views such as folders or edu pop-ups are open.
-            revealHoverToolTip();
+        } else if (event.getAction() == ACTION_HOVER_ENTER) {
+            maybeRevealHoverToolTip();
             mActivity.setAutohideSuspendFlag(FLAG_AUTOHIDE_SUSPEND_HOVERING_ICONS, true);
         }
-        return true;
+        return false;
     }
 
-    private void revealHoverToolTip() {
-        if (mHoverView == null || mToolTipText == null) {
+    private void maybeRevealHoverToolTip() {
+        if (mHoverView == null) {
             return;
         }
+
+        final String toolTipText = getToolTipText();
+        if (TextUtils.isEmpty(toolTipText)) {
+            return;
+        }
+
         // Do not show tooltip if taskbar icons are transitioning to hotseat.
         if (mActivity.isIconAlignedWithHotseat()) {
             return;
@@ -122,8 +117,28 @@ public class TaskbarHoverToolTipController implements View.OnHoverListener {
         if (mHoverView instanceof FolderIcon && !((FolderIcon) mHoverView).getIconVisible()) {
             return;
         }
+        // Do not reveal if floating views such as folders or app pop-ups are open,
+        // as these views will overlap and not look great.
+        if (AbstractFloatingView.hasOpenView(mActivity, TYPE_FOLDER | TYPE_ACTION_POPUP)) {
+            return;
+        }
+
         Rect iconViewBounds = Utilities.getViewBounds(mHoverView);
-        mHoverToolTipView.showAtLocation(mToolTipText, iconViewBounds.centerX(),
-                mTaskbarView.getTop() - mYOffset, /* shouldAutoClose= */ false);
+        mHoverToolTipView.showAtLocation(toolTipText, iconViewBounds.centerX(),
+                mContainer.getTop() - mYOffset, /* shouldAutoClose= */ false);
+    }
+
+    private String getToolTipText() {
+        if (mHoverView instanceof BubbleTextView btv) {
+            return btv.getText().toString();
+        } else if (mHoverView instanceof FolderIcon icon && icon.mInfo.title != null) {
+            return icon.mInfo.title.toString();
+        } else if (mHoverView instanceof AppPairIcon icon) {
+            return icon.getTitleTextView().getText().toString();
+        } else if (mHoverView instanceof TaskbarOverflowView icon) {
+            return icon.getIsActive() ? null : icon.getTextForTooltipPopup();
+        } else {
+            return null;
+        }
     }
 }

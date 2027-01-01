@@ -15,25 +15,28 @@
  */
 package com.android.launcher3
 
-import android.content.Context
 import android.graphics.PointF
 import android.graphics.Rect
 import android.platform.test.rule.AllowedDevices
 import android.platform.test.rule.DeviceProduct
 import android.platform.test.rule.IgnoreLimit
 import android.platform.test.rule.LimitDevicesRule
-import android.util.SparseArray
-import androidx.test.core.app.ApplicationProvider
+import com.android.launcher3.DeviceProfile.Builder.createDefaultDisplayOptionSpec
 import com.android.launcher3.DeviceProfile.DEFAULT_DIMENSION_PROVIDER
 import com.android.launcher3.DeviceProfile.DEFAULT_PROVIDER
-import com.android.launcher3.util.DisplayController.Info
+import com.android.launcher3.deviceprofile.DeviceConfiguration
+import com.android.launcher3.deviceprofile.DeviceProperties.Factory.createDeviceProperties
+import com.android.launcher3.display.LauncherDisplayInfo
+import com.android.launcher3.testing.shared.ResourceUtils.INVALID_RESOURCE_HANDLE
+import com.android.launcher3.util.SandboxApplication
 import com.android.launcher3.util.WindowBounds
 import java.io.PrintWriter
 import java.io.StringWriter
 import org.junit.Before
 import org.junit.Rule
 import org.mockito.kotlin.any
-import org.mockito.kotlin.mock
+import org.mockito.kotlin.doReturn
+import org.mockito.kotlin.spy
 import org.mockito.kotlin.whenever
 
 /**
@@ -46,44 +49,58 @@ import org.mockito.kotlin.whenever
 @IgnoreLimit(ignoreLimit = BuildConfig.IS_STUDIO_BUILD)
 abstract class FakeInvariantDeviceProfileTest {
 
-    protected lateinit var context: Context
+    @get:Rule val context = SandboxApplication()
+
     protected lateinit var inv: InvariantDeviceProfile
-    protected val info = mock<Info>()
+    protected val info = spy(LauncherDisplayInfo(context, context.appComponent.wmProxy))
     protected lateinit var windowBounds: WindowBounds
     private var transposeLayoutWithOrientation = false
     private var useTwoPanels = false
     private var isGestureMode = true
     private var isTransientTaskbar = true
+    private var workspaceItemsLabelHidden = true
 
     @Rule @JvmField val limitDevicesRule = LimitDevicesRule()
 
     @Before
-    fun setUp() {
-        context = ApplicationProvider.getApplicationContext()
+    open fun setUp() {
         // make sure to reset values
         useTwoPanels = false
         isGestureMode = true
+        workspaceItemsLabelHidden = false
     }
 
     protected fun newDP(): DeviceProfile =
         DeviceProfile(
-            context,
             inv,
             info,
-            windowBounds,
-            SparseArray(),
-            /*isMultiWindowMode=*/ false,
-            transposeLayoutWithOrientation,
-            useTwoPanels,
-            isGestureMode,
+            createDeviceProperties(
+                info = info,
+                windowBounds = windowBounds,
+                deviceConfiguration =
+                    DeviceConfiguration(
+                        isExternalDisplay = false,
+                        transposeLayoutWithOrientation = transposeLayoutWithOrientation,
+                        isMultiDisplay = useTwoPanels,
+                        isGestureMode = isGestureMode,
+                        isWorkspaceItemsLabelHidden = workspaceItemsLabelHidden,
+                    ),
+                isTaskbarDrawnInProcess = context.appComponent.wmProxy.isTaskbarDrawnInProcess,
+            ),
             DEFAULT_PROVIDER,
             DEFAULT_DIMENSION_PROVIDER,
-            isTransientTaskbar,
+            createDefaultDisplayOptionSpec(
+                info,
+                windowBounds,
+                /* isMultiDisplay= */ useTwoPanels,
+                inv,
+            ),
         )
 
     protected fun initializeVarsForPhone(
         isGestureMode: Boolean = true,
-        isVerticalBar: Boolean = false
+        isVerticalBar: Boolean = false,
+        workspaceItemsLabelHidden: Boolean = false,
     ) {
         val (x, y) = if (isVerticalBar) Pair(2400, 1080) else Pair(1080, 2400)
 
@@ -94,20 +111,21 @@ abstract class FakeInvariantDeviceProfileTest {
                     if (isVerticalBar) 118 else 0,
                     if (isVerticalBar) 74 else 118,
                     if (!isGestureMode && isVerticalBar) 126 else 0,
-                    if (isGestureMode) 63 else if (isVerticalBar) 0 else 126
-                )
+                    if (isGestureMode) 63 else if (isVerticalBar) 0 else 126,
+                ),
             )
 
-        whenever(info.isTablet(any())).thenReturn(false)
-        whenever(info.getDensityDpi()).thenReturn(420)
-        whenever(info.smallestSizeDp(any())).thenReturn(411f)
+        doReturn(false).whenever(info).isLargeScreen(any())
+        doReturn(420).whenever(info).densityDpi
+        doReturn(411f).whenever(info).smallestSizeDp(any())
 
         this.isGestureMode = isGestureMode
         this.isTransientTaskbar = false
+        this.workspaceItemsLabelHidden = workspaceItemsLabelHidden
         transposeLayoutWithOrientation = true
 
         inv =
-            InvariantDeviceProfile().apply {
+            context.appComponent.idp.apply {
                 numRows = 5
                 numColumns = 4
                 numSearchContainerColumns = 4
@@ -121,7 +139,7 @@ abstract class FakeInvariantDeviceProfileTest {
                             PointF(80f, 104f),
                             PointF(80f, 104f),
                             PointF(80f, 104f),
-                            PointF(80f, 104f)
+                            PointF(80f, 104f),
                         )
                         .toTypedArray()
 
@@ -143,7 +161,7 @@ abstract class FakeInvariantDeviceProfileTest {
                             PointF(80f, 104f),
                             PointF(80f, 104f),
                             PointF(80f, 104f),
-                            PointF(80f, 104f)
+                            PointF(80f, 104f),
                         )
                         .toTypedArray()
                 allAppsIconSize = floatArrayOf(60f, 60f, 60f, 60f)
@@ -169,27 +187,37 @@ abstract class FakeInvariantDeviceProfileTest {
                 inlineQsb = BooleanArray(4) { false }
 
                 devicePaddingId = R.xml.paddings_handhelds
+
+                isFixedLandscape = false
+                workspaceSpecsId = INVALID_RESOURCE_HANDLE
+                allAppsSpecsId = INVALID_RESOURCE_HANDLE
+                folderSpecsId = INVALID_RESOURCE_HANDLE
+                hotseatSpecsId = INVALID_RESOURCE_HANDLE
+                workspaceCellSpecsId = INVALID_RESOURCE_HANDLE
+                allAppsCellSpecsId = INVALID_RESOURCE_HANDLE
             }
     }
 
     protected fun initializeVarsForTablet(
         isLandscape: Boolean = false,
-        isGestureMode: Boolean = true
+        isGestureMode: Boolean = true,
+        workspaceItemsLabelHidden: Boolean = false,
     ) {
         val (x, y) = if (isLandscape) Pair(2560, 1600) else Pair(1600, 2560)
 
         windowBounds = WindowBounds(Rect(0, 0, x, y), Rect(0, 104, 0, 0))
 
-        whenever(info.isTablet(any())).thenReturn(true)
-        whenever(info.getDensityDpi()).thenReturn(320)
-        whenever(info.smallestSizeDp(any())).thenReturn(800f)
+        doReturn(true).whenever(info).isLargeScreen(any())
+        doReturn(320).whenever(info).densityDpi
+        doReturn(800f).whenever(info).smallestSizeDp(any())
 
         this.isGestureMode = isGestureMode
         this.isTransientTaskbar = true
+        this.workspaceItemsLabelHidden = workspaceItemsLabelHidden
         useTwoPanels = false
 
         inv =
-            InvariantDeviceProfile().apply {
+            context.appComponent.idp.apply {
                 numRows = 5
                 numColumns = 6
                 numSearchContainerColumns = 3
@@ -203,7 +231,7 @@ abstract class FakeInvariantDeviceProfileTest {
                             PointF(102f, 120f),
                             PointF(120f, 104f),
                             PointF(102f, 120f),
-                            PointF(102f, 120f)
+                            PointF(102f, 120f),
                         )
                         .toTypedArray()
 
@@ -225,7 +253,7 @@ abstract class FakeInvariantDeviceProfileTest {
                             PointF(96f, 142f),
                             PointF(126f, 126f),
                             PointF(96f, 142f),
-                            PointF(96f, 142f)
+                            PointF(96f, 142f),
                         )
                         .toTypedArray()
                 allAppsIconSize = FloatArray(4) { 60f }
@@ -252,6 +280,14 @@ abstract class FakeInvariantDeviceProfileTest {
                 inlineQsb = booleanArrayOf(false, true, false, false)
 
                 devicePaddingId = R.xml.paddings_handhelds
+
+                isFixedLandscape = false
+                workspaceSpecsId = INVALID_RESOURCE_HANDLE
+                allAppsSpecsId = INVALID_RESOURCE_HANDLE
+                folderSpecsId = INVALID_RESOURCE_HANDLE
+                hotseatSpecsId = INVALID_RESOURCE_HANDLE
+                workspaceCellSpecsId = INVALID_RESOURCE_HANDLE
+                allAppsCellSpecsId = INVALID_RESOURCE_HANDLE
             }
     }
 
@@ -260,21 +296,23 @@ abstract class FakeInvariantDeviceProfileTest {
         isGestureMode: Boolean = true,
         rows: Int = 4,
         cols: Int = 4,
+        workspaceItemsLabelHidden: Boolean = false,
     ) {
         val (x, y) = if (isLandscape) Pair(2208, 1840) else Pair(1840, 2208)
 
         windowBounds = WindowBounds(Rect(0, 0, x, y), Rect(0, 110, 0, 0))
 
-        whenever(info.isTablet(any())).thenReturn(true)
-        whenever(info.getDensityDpi()).thenReturn(420)
-        whenever(info.smallestSizeDp(any())).thenReturn(700f)
+        doReturn(true).whenever(info).isLargeScreen(any())
+        doReturn(420).whenever(info).densityDpi
+        doReturn(700f).whenever(info).smallestSizeDp(any())
 
         this.isGestureMode = isGestureMode
         this.isTransientTaskbar = true
+        this.workspaceItemsLabelHidden = workspaceItemsLabelHidden
         useTwoPanels = true
 
         inv =
-            InvariantDeviceProfile().apply {
+            context.appComponent.idp.apply {
                 numRows = rows
                 numColumns = cols
                 numSearchContainerColumns = cols
@@ -288,7 +326,7 @@ abstract class FakeInvariantDeviceProfileTest {
                             PointF(80f, 104f),
                             PointF(80f, 104f),
                             PointF(68f, 116f),
-                            PointF(80f, 102f)
+                            PointF(80f, 102f),
                         )
                         .toTypedArray()
 
@@ -332,6 +370,14 @@ abstract class FakeInvariantDeviceProfileTest {
                 inlineQsb = booleanArrayOf(false, false, false, false)
 
                 devicePaddingId = R.xml.paddings_handhelds
+
+                isFixedLandscape = false
+                workspaceSpecsId = INVALID_RESOURCE_HANDLE
+                allAppsSpecsId = INVALID_RESOURCE_HANDLE
+                folderSpecsId = INVALID_RESOURCE_HANDLE
+                hotseatSpecsId = INVALID_RESOURCE_HANDLE
+                workspaceCellSpecsId = INVALID_RESOURCE_HANDLE
+                allAppsCellSpecsId = INVALID_RESOURCE_HANDLE
             }
     }
 
