@@ -1,27 +1,29 @@
-<h1 align="center">
-  <img src="assets/unbound-icon.svg" width="88" height="88" alt="Unbound logo"><br>
-  Unbound
-</h1>
+![Unbound — Trebuchet for Android 12 and newer](assets/readme-banner.jpg)
 
-Unbound brings Trebuchet, the LineageOS home screen, to phones running Android 12 or newer. You can install it like any other app, without rooting your phone or replacing Android.
+Unbound brings the LineageOS home screen to your phone. It installs like any other Android app and leaves your current launcher in place.
 
-## Editions
+## Choose your edition
 
-**Core** keeps Trebuchet’s original settings. **Unbound** adds more control over how your home screen looks and responds to gestures.
-
-| Feature | Unbound | Unbound Core |
-| :--- | :--- | :--- |
-| **Trebuchet base** | LineageOS 24.0 | LineageOS 22.2 |
-| **Settings** | Material 3 Expressive | Original Trebuchet |
-| **Fonts** | Google Fonts, TTF, OTF | System font |
-| **Gestures** | Assign your own actions | Trebuchet defaults |
-| **Download** | [Unbound](https://github.com/thsnek/Unbound-Launcher/releases/latest) | [Unbound Core](https://github.com/thsnek/Unbound-Launcher/releases/tag/core-v0.1.1) |
+<table>
+<thead>
+<tr>
+<th width="50%" align="center"><img src="assets/unbound-icon.svg" width="56" alt=""><br><a href="https://github.com/thsnek/Unbound-Launcher/releases/latest">Unbound</a></th>
+<th width="50%" align="center"><img src="assets/unbound-core-icon.svg" width="56" alt=""><br><a href="https://github.com/thsnek/Unbound-Launcher/releases/tag/core-v0.1.1">Unbound Core</a></th>
+</tr>
+</thead>
+<tbody>
+<tr><td>Trebuchet from LineageOS 24.0</td><td>Trebuchet from LineageOS 22.2</td></tr>
+<tr><td>Material 3 settings with live previews</td><td>Original LineageOS settings</td></tr>
+<tr><td>Google Fonts and font imports</td><td>System font</td></tr>
+<tr><td>Custom swipes and taps</td><td>Standard gestures</td></tr>
+</tbody>
+</table>
 
 You can install both editions side by side. Each updates separately.
 
 ## Installation
 
-1. Open the release page for your edition and download the APK under **Assets**.
+1. Tap an edition name above and download the APK under **Assets**.
 2. Open the APK and tap **Install**.
 3. Press Home and choose your new launcher. If Android skips the prompt, go to **Settings → Apps → Default apps → Home app**.
 
@@ -32,10 +34,10 @@ To check for updates, open **Home settings → About → Check for updates**. Bo
 ## A look at Unbound
 
 <p>
-  <img src="assets/screenshots/home.jpg" width="24%" alt="Unbound home screen">
-  <img src="assets/screenshots/settings.jpg" width="24%" alt="Home settings">
-  <img src="assets/screenshots/fonts.jpg" width="24%" alt="Font picker">
-  <img src="assets/screenshots/gestures.jpg" width="24%" alt="Gesture settings">
+  <img src="assets/screenshots/home.jpg" width="48%" alt="Unbound home screen">
+  <img src="assets/screenshots/settings.jpg" width="48%" alt="Home settings">
+  <img src="assets/screenshots/fonts.jpg" width="48%" alt="Font picker">
+  <img src="assets/screenshots/gestures.jpg" width="48%" alt="Gesture settings">
 </p>
 
 - **Layout.** Keep a sparse home screen and fit more apps in the drawer by setting their grids separately. Lock the layout once your widgets and shortcuts are in place.
