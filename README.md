@@ -4,6 +4,10 @@ Unbound brings the LineageOS home screen to your phone. It installs like any oth
 
 ## Choose your edition
 
+**Unbound** is the full edition. Choose it if you want to use icon packs, change the look of your dock and folders, or set what a double tap does. You can save your setup as a preset and share it.
+
+**Unbound Core** is a standalone version of Trebuchet, the launcher that comes with LineageOS. Choose it if you prefer the original home screen and settings, including app suggestions, layout locking, and Hidden & Protected apps.
+
 <table>
 <thead>
 <tr>
