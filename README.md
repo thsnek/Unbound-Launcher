@@ -1,4 +1,7 @@
-# Unbound
+<h1 align="center">
+  <img src="assets/unbound-icon.svg" width="88" height="88" alt="Unbound logo"><br>
+  Unbound
+</h1>
 
 Unbound brings Trebuchet, the LineageOS home screen, to phones running Android 12 or newer. You can install it like any other app, without rooting your phone or replacing Android.
 
