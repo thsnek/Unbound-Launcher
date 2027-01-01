@@ -12,11 +12,11 @@ Unbound brings the LineageOS home screen to your phone. It installs like any oth
 <thead>
 <tr>
 <th width="50%" align="center"><img src="assets/unbound-icon.svg" width="56" alt=""><br><a href="https://github.com/thsnek/Unbound-Launcher/releases/latest">Unbound</a></th>
-<th width="50%" align="center"><img src="assets/unbound-core-icon.svg" width="56" alt=""><br><a href="https://github.com/thsnek/Unbound-Launcher/releases/tag/core-v0.1.1">Unbound Core</a></th>
+<th width="50%" align="center"><img src="assets/unbound-core-icon.svg" width="56" alt=""><br><a href="https://github.com/thsnek/Unbound-Launcher/releases/tag/core-v0.2.1">Unbound Core</a></th>
 </tr>
 </thead>
 <tbody>
-<tr><td>Trebuchet from LineageOS 24.0</td><td>Trebuchet from LineageOS 22.2</td></tr>
+<tr><td>Trebuchet from LineageOS 24.0</td><td>Trebuchet from LineageOS 24.0</td></tr>
 <tr><td>Material 3 settings with live previews</td><td>Original LineageOS settings</td></tr>
 <tr><td>Google Fonts and font imports</td><td>System font</td></tr>
 <tr><td>Custom swipes and taps</td><td>Standard gestures</td></tr>
