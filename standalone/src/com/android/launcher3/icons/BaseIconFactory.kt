@@ -200,7 +200,7 @@ constructor(
             info = icon.getUpdatedBitmapInfo(info, this)
         }
 
-        if (IconProvider.ATLEAST_T && themeController != null) {
+        if (themeController != null) {
             info =
                 info.copy(
                     themedBitmap =

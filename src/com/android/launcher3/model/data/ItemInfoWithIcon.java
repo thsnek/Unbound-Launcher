@@ -359,6 +359,11 @@ public abstract class ItemInfoWithIcon extends ItemInfo {
     }
 
     public FastBitmapDrawable newIcon(Context context, @DrawableCreationFlags int creationFlags) {
+        return newIcon(context, creationFlags, false);
+    }
+
+    public FastBitmapDrawable newIcon(Context context, @DrawableCreationFlags int creationFlags,
+            boolean drawer) {
         ThemeManager themeManager = ThemeManager.INSTANCE.get(context);
         IconShape iconShape = null;
         if (HomeScreenFilesUtilsKt.isFileSystemFileItem(this)) {
@@ -366,7 +371,7 @@ public abstract class ItemInfoWithIcon extends ItemInfo {
         } else if (supportsCustomShapes(creationFlags)) {
             iconShape = themeManager.getIconShapeData().getValue();
         }
-        if (!themeManager.isIconThemeEnabled()) {
+        if (!(drawer ? themeManager.isDrawerThemeEnabled() : themeManager.isIconThemeEnabled())) {
             creationFlags &= ~FLAG_THEMED;
         }
         FastBitmapDrawable drawable = bitmap.newIcon(context, creationFlags, iconShape);

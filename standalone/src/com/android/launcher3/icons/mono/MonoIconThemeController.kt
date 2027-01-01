@@ -16,7 +16,6 @@
 
 package com.android.launcher3.icons.mono
 
-import android.annotation.TargetApi
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Bitmap.Config.ALPHA_8
@@ -36,7 +35,6 @@ import android.graphics.drawable.InsetDrawable
 import android.graphics.drawable.LayerDrawable
 import android.os.Build
 import com.android.launcher3.BadgeProvider
-import com.android.launcher3.Flags
 import com.android.launcher3.icons.BaseIconFactory
 import com.android.launcher3.icons.BitmapInfo
 import com.android.launcher3.icons.ClockDrawableWrapper.ClockAnimationInfo
@@ -46,7 +44,6 @@ import com.android.launcher3.icons.SourceHint
 import com.android.launcher3.icons.ThemedBitmap
 import java.nio.ByteBuffer
 
-@TargetApi(Build.VERSION_CODES.TIRAMISU)
 class MonoIconThemeController(
     private val shouldForceThemeIcon: Boolean = false,
     private val colorProvider: (Context) -> ColorList = ThemedIconDelegate.Companion::getColors,
@@ -63,7 +60,7 @@ class MonoIconThemeController(
         sourceHint: SourceHint?,
     ): ThemedBitmap {
         val currentDelegateFactory = info.delegateFactory
-        if (currentDelegateFactory is ClockAnimationInfo) {
+        if (Build.VERSION.SDK_INT >= 33 && currentDelegateFactory is ClockAnimationInfo) {
             val fullDrawable = currentDelegateFactory.baseDrawableState.newDrawable()
             val monoDrawable = (fullDrawable as? AdaptiveIconDrawable)?.monochrome?.mutate()
 
@@ -79,7 +76,7 @@ class MonoIconThemeController(
             }
         }
 
-        val mono = icon.monochrome
+        val mono = if (Build.VERSION.SDK_INT >= 33) icon.monochrome else null
         if (mono != null) {
             return MonoThemedBitmap(
                 InsetDrawable(mono, -getExtraInsetFraction()).toAlphaBitmap(factory.iconBitmapSize),
@@ -87,7 +84,7 @@ class MonoIconThemeController(
             )
         }
 
-        if (Flags.forceMonochromeAppIcons() && shouldForceThemeIcon) {
+        if (shouldForceThemeIcon) {
             val monoFactory = MonochromeIconFactory(info.icon.width)
             val wrappedIcon = monoFactory.wrap(icon)
             return MonoThemedBitmap(
@@ -148,7 +145,7 @@ class MonoIconThemeController(
     ): AdaptiveIconDrawable {
 
         originalIcon.mutate()
-        originalIcon.monochrome?.let {
+        if (Build.VERSION.SDK_INT >= 33) originalIcon.monochrome?.let {
             val colors = colorProvider(context)
             it.setTint(colors.iconForegroundColor)
             return@createThemedAdaptiveIcon AdaptiveIconDrawable(

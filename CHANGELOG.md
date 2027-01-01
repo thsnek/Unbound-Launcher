@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1 (build 4)
+
+- Fixed themed icons in the app drawer and added an independent home screen switch in Home settings.
+- Generate monochrome icons on Android 12 and for apps without a native monochrome layer.
+
 ## 0.2.0 (build 3)
 
 - Updated Core to LineageOS 24.0 Trebuchet, including the new widget picker with browsing and search.

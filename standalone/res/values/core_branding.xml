@@ -52,4 +52,5 @@
     <string name="core_updates_installer_error">Android could not open the package installer or installation settings.</string>
     <string name="allow_rotation_title">Allow home screen rotation</string>
     <item type="id" name="ongoing_animation" />
+    <string name="core_home_themed_icons">Use themed icons on home screen</string>
 </resources>

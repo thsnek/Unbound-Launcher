@@ -21,6 +21,7 @@ import android.content.res.Resources
 import androidx.annotation.AnyThread
 import com.android.launcher3.LauncherPrefChangeListener
 import com.android.launcher3.LauncherPrefs
+import com.android.launcher3.LauncherPrefs.Companion.ALLAPPS_THEMED_ICONS
 import com.android.launcher3.LauncherPrefs.Companion.backedUpItem
 import com.android.launcher3.R
 import com.android.launcher3.concurrent.annotations.Ui
@@ -81,7 +82,10 @@ constructor(
         get() = iconState.themeController
 
     val isIconThemeEnabled
-        get() = themeController != null
+        get() = iconState.surfaces.home && themeController != null
+
+    val isDrawerThemeEnabled
+        get() = iconState.surfaces.drawer && themeController != null
 
     val iconShape
         get() = iconState.iconShape
@@ -101,12 +105,14 @@ constructor(
         lifecycle.addCloseable(overlayChangeHandler.addCallback { verifyIconState() })
 
         val prefListener = LauncherPrefChangeListener {
-            if (it == PREF_ICON_SHAPE.sharedPrefKey) verifyIconState()
+            if (it == PREF_ICON_SHAPE.sharedPrefKey || it == ALLAPPS_THEMED_ICONS.sharedPrefKey) {
+                verifyIconState()
+            }
         }
-        prefs.addListener(prefListener, PREF_ICON_SHAPE)
+        prefs.addListener(prefListener, PREF_ICON_SHAPE, ALLAPPS_THEMED_ICONS)
         lifecycle.addCloseable(themePreference.forEach(mainExecutor) { verifyIconState() })
         lifecycle.addCloseable {
-            prefs.removeListener(prefListener, PREF_ICON_SHAPE)
+            prefs.removeListener(prefListener, PREF_ICON_SHAPE, ALLAPPS_THEMED_ICONS)
             iconState.closeController()
         }
     }
@@ -181,8 +187,12 @@ constructor(
                     ShapeDelegate.GenericPathShape(path)
                 }
 
-        val themeKey = themePreference.value
-        val themeCode = themeKey?.toString() ?: "no-theme"
+        // Generate one shared mask if either surface needs it. Both switches participate
+        // in the cache key so moving between drawer-only and home-only rebinds icons.
+        val home = themePreference.value
+        val surfaces = IconSurfaces(home?.toString(), prefs.get(ALLAPPS_THEMED_ICONS))
+        val themeKey = home ?: MONO_THEME_VALUE.takeIf { surfaces.drawer }
+        val themeCode = surfaces.cacheKey
 
         val iconControllerFactory =
             if (oldState?.themeCode == themeCode) {
@@ -200,6 +210,7 @@ constructor(
             folderShape = folderShape,
             shapeRadius = shapeModel?.shapeRadius ?: DEFAULT_ICON_RADIUS,
             themeCode = themeCode,
+            surfaces = surfaces,
             fileShape = fileShape,
         )
     }
@@ -209,6 +220,7 @@ constructor(
         val folderRadius: Float,
         val themeController: IconThemeController?,
         val themeCode: String,
+        val surfaces: IconSurfaces,
         val iconShape: ShapeDelegate,
         /* Icon content may change when using Circle shape due to android:roundIcon property */
         val isCircle: Boolean = iconShape is ShapeDelegate.Circle,

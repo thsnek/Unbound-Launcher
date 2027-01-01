@@ -5,7 +5,7 @@
 Core keeps Trebuchet’s home screen, app drawer and settings intact. The main changes let it run outside LineageOS and receive updates directly from GitHub.
 
 <p align="center">
-  <a href="https://github.com/thsnek/Unbound-Launcher/releases/tag/core-v0.2.0"><img src="assets/get-core.svg" width="46%" alt="Download Unbound Core" /></a>
+  <a href="https://github.com/thsnek/Unbound-Launcher/releases/tag/core-v0.2.1"><img src="assets/get-core.svg" width="46%" alt="Download Unbound Core" /></a>
   &nbsp;
   <a href="https://github.com/thsnek/Unbound-Launcher/releases/latest"><img src="assets/get-unbound.svg" width="46%" alt="Download Unbound" /></a>
 </p>
@@ -28,7 +28,7 @@ The two editions have separate package names and update independently, so you ca
 
 ## Install Unbound Core
 
-1. Open [Unbound Core 0.2.0](https://github.com/thsnek/Unbound-Launcher/releases/tag/core-v0.2.0) and download `Unbound-Core-0.2.0-3.apk` under **Assets**.
+1. Open [Unbound Core 0.2.1](https://github.com/thsnek/Unbound-Launcher/releases/tag/core-v0.2.1) and download `Unbound-Core-0.2.1-4.apk` under **Assets**.
 2. Install the APK and open **Unbound Core**.
 3. Tap **Set as default launcher** and choose **Unbound Core**.
 

@@ -43,6 +43,7 @@ import androidx.fragment.app.DialogFragment;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentActivity;
 import androidx.fragment.app.FragmentManager;
+import androidx.preference.SwitchPreferenceCompat;
 import androidx.preference.Preference;
 import androidx.preference.PreferenceFragmentCompat;
 import androidx.preference.PreferenceFragmentCompat.OnPreferenceStartFragmentCallback;
@@ -57,6 +58,7 @@ import com.android.launcher3.util.SafeCloseable;
 import com.android.launcher3.InvariantDeviceProfile;
 import com.android.launcher3.LauncherFiles;
 import com.android.launcher3.R;
+import com.android.launcher3.graphics.ThemeManager;
 import com.android.launcher3.lineage.LineageUtils;
 import com.android.launcher3.lineage.trust.TrustAppsActivity;
 import com.android.launcher3.states.RotationHelper;
@@ -370,6 +372,13 @@ public class SettingsActivity extends FragmentActivity
                     return preference.getIntent() != null && preference.getIntent().resolveActivity(
                             requireContext().getPackageManager()) != null;
 
+                case "core_home_themed_icons":
+                    ThemeManager themes = ThemeManager.INSTANCE.get(requireContext());
+                    preference.setOnPreferenceChangeListener((pref, value) -> {
+                        themes.setMonoThemeEnabled((boolean) value);
+                        return true;
+                    });
+                    return true;
                 case "core_default_launcher":
                     preference.setOnPreferenceClickListener(p -> {
                         DefaultLauncherHelper.requestDefaultLauncher(
@@ -420,6 +429,10 @@ public class SettingsActivity extends FragmentActivity
         public void onResume() {
             super.onResume();
             syncDefaultLauncherPreference();
+            SwitchPreferenceCompat home = findPreference("core_home_themed_icons");
+            if (home != null) {
+                home.setChecked(ThemeManager.INSTANCE.get(requireContext()).isMonoThemeEnabled());
+            }
 
             if (isAdded() && !mPreferenceHighlighted) {
                 PreferenceHighlighter highlighter = createHighlighter();

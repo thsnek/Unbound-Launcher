@@ -91,9 +91,13 @@
         android:persistent="true" />
 
     <SwitchPreferenceCompat
+        android:key="core_home_themed_icons"
+        android:title="@string/core_home_themed_icons"
+        android:persistent="false" />
+
+    <SwitchPreferenceCompat
         android:key="pref_allapps_themed_icons"
         android:title="@string/pref_themed_icons_title"
-        android:summary="@string/pref_themed_icons_summary"
         android:defaultValue="false"
         android:persistent="true" />
 

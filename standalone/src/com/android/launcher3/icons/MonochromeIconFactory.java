@@ -19,7 +19,6 @@ import static android.graphics.Paint.FILTER_BITMAP_FLAG;
 
 import static com.android.launcher3.icons.LuminanceComputer.createDefaultLuminanceComputer;
 
-import android.annotation.TargetApi;
 import android.graphics.Bitmap;
 import android.graphics.Bitmap.Config;
 import android.graphics.BlendMode;
@@ -35,7 +34,6 @@ import android.graphics.Rect;
 import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.InsetDrawable;
-import android.os.Build;
 
 import androidx.annotation.WorkerThread;
 
@@ -44,7 +42,6 @@ import java.nio.ByteBuffer;
 /**
  * Utility class to generate monochrome icons version for a given drawable.
  */
-@TargetApi(Build.VERSION_CODES.TIRAMISU)
 public class MonochromeIconFactory extends Drawable {
 
     private final Bitmap mFlatBitmap;
