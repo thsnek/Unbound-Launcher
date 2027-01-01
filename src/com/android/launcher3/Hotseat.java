@@ -334,6 +334,15 @@ public class Hotseat extends CellLayout implements Insettable {
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec);
 
+        if (mUbDockSearch != null && mUbDockSearch.getVisibility() == View.VISIBLE) {
+            float density = getResources().getDisplayMetrics().density;
+            int width = Math.max(0, getMeasuredWidth() - Math.round(48 * density));
+            int height = Math.round(42 * density);
+            mUbDockSearch.measure(
+                    makeMeasureSpec(width, MeasureSpec.EXACTLY),
+                    makeMeasureSpec(height, MeasureSpec.EXACTLY));
+        }
+
         if (mQsb == null || mQsb.getVisibility() == View.GONE) {
             return;
         }
@@ -348,6 +357,14 @@ public class Hotseat extends CellLayout implements Insettable {
     @Override
     protected void onLayout(boolean changed, int l, int t, int r, int b) {
         super.onLayout(changed, l, t, r, b);
+
+        if (mUbDockSearch != null && mUbDockSearch.getVisibility() == View.VISIBLE) {
+            int sw = mUbDockSearch.getMeasuredWidth();
+            int sh = mUbDockSearch.getMeasuredHeight();
+            int sl = ((r - l) - sw) / 2;
+            int st = Math.max(0, (b - t) - sh - Math.round(4 * getResources().getDisplayMetrics().density));
+            mUbDockSearch.layout(sl, st, sl + sw, st + sh);
+        }
 
         if (mQsb == null || mQsb.getVisibility() == View.GONE) {
             return;
@@ -455,9 +472,67 @@ public class Hotseat extends CellLayout implements Insettable {
         }
     }
 
-    // TODO(b/479881252): Determine whether it still makes sense to disallow all instances of
-    //  `SystemDragItemInfo` once `SystemDragController` is supported in all `ActivityContext`s. The
-    //  current assumption is that `SystemDragItemInfo` indicates files dragged from another app.
+    private @Nullable View mUbDockSearch;
+
+    public void applyUnboundStyle(Launcher launcher) {
+        android.content.SharedPreferences p = Custom.INSTANCE.prefs(launcher);
+        boolean dockVisible = p.getBoolean("ub_dock", true);
+        setVisibility(dockVisible ? View.VISIBLE : View.GONE);
+        if (!dockVisible) return;
+
+        float density = getResources().getDisplayMetrics().density;
+        android.graphics.drawable.Drawable bg = Custom.dockBackgroundDrawable(launcher);
+        ShortcutAndWidgetContainer container = getShortcutsAndWidgets();
+        if (container != null) {
+            container.setBackground(bg);
+            int padPx = Math.round(p.getInt("ub_dock_padding", 12) * density);
+            float heightScale = p.getInt("ub_dock_height", 100) / 100f;
+            container.setScaleY(Math.max(0.8f, Math.min(1.25f, heightScale)));
+            if (bg != null) {
+                container.setPadding(padPx, Math.round(6 * density), padPx, Math.round(6 * density));
+            } else {
+                container.setPadding(0, 0, 0, 0);
+            }
+        }
+
+        boolean showDockSearch = Custom.dockSearchEnabled(launcher);
+        if (showDockSearch) {
+            if (mUbDockSearch == null) {
+                android.widget.TextView pill = new android.widget.TextView(getContext());
+                pill.setText("Search apps");
+                pill.setTextSize(14f);
+                pill.setGravity(Gravity.CENTER_VERTICAL);
+                pill.setSingleLine(true);
+                int hPad = Math.round(18 * density);
+                pill.setPaddingRelative(hPad, 0, hPad, 0);
+                pill.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ub_search, 0, 0, 0);
+                pill.setCompoundDrawablePadding(Math.round(10 * density));
+                pill.setOnClickListener(v -> {
+                    launcher.getStateManager().goToState(LauncherState.ALL_APPS, false);
+                    launcher.getAppsView().openGestureSearch();
+                });
+                mUbDockSearch = pill;
+                addView(pill);
+            }
+            boolean dark = Custom.isDark(launcher);
+            int bgColor = dark ? 0xCC22202B : 0xCCF5F1FC;
+            int fgColor = dark ? 0xFFE6E0F5 : 0xFF211F29;
+            android.graphics.drawable.GradientDrawable shape = new android.graphics.drawable.GradientDrawable();
+            shape.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+            shape.setCornerRadius(24 * density);
+            shape.setColor(bgColor);
+            mUbDockSearch.setBackground(shape);
+            if (mUbDockSearch instanceof android.widget.TextView tv) {
+                tv.setTextColor(fgColor);
+                tv.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(Custom.accentColor(launcher)));
+            }
+            mUbDockSearch.setVisibility(View.VISIBLE);
+            requestLayout();
+        } else if (mUbDockSearch != null) {
+            mUbDockSearch.setVisibility(View.GONE);
+        }
+    }
+
     private boolean isSupportedDrag(DropTarget.DragObject d) {
         return !(HomeScreenFilesUtilsKt.isFileSystemItem(d.dragInfo)
                 || d.dragInfo instanceof LauncherAppWidgetInfo

@@ -1,16 +1,26 @@
 <!-- user-notes-start -->
 # Unbound 0.2.0
 
-Upgraded Unbound to the LineageOS 24.0 Trebuchet base while preserving all Unbound customizations and seamless in-place upgrades.
+Unbound has been ported to the LineageOS 24.0 Trebuchet base and rebuilt with a genuine Material 3 Expressive interface and a much deeper customization toolkit.
 
-## What's new
+## LineageOS 24.0 Trebuchet port
 
-- Rebased on LineageOS 24.0 Trebuchet (`Launcher3` `09d68252` and `SystemUI` `0e181d3d`).
-- Updated the widget picker to the new LineageOS 24 Material 3 interface with Featured, Browse, and Search views.
-- Updated the About screen to reflect the LineageOS 24.0 base and upstream source revisions.
-- Updated in-app update checks for the `Unbound-Launcher` repository while keeping Unbound Core releases isolated.
-- Preserved existing home screen layouts, widgets, folders, gestures, icon packs, custom icons and labels, and settings across in-place upgrades.
-- Maintained standalone compatibility on Android 12 and newer (API 31+).
+- Rebased on LineageOS 24.0 Launcher3 (`09d68252`) and SystemUI (`0e181d3d`) while keeping full standalone support on Android 12 and newer.
+- Adopted the new Material 3 Compose widget picker with Featured, Browse, and instant search views.
+- Seamless in-place upgrade from earlier Unbound builds — your home screen layout, widgets, folders, custom icons, and settings carry right over.
+
+## Material 3 Expressive redesign
+
+- Rebuilt Home settings, Icon editor, Welcome setup, About, Changelog, and Updates from scratch in Jetpack Compose with Material 3 Expressive theming, spring physics, shape morphing, emphasized typography, and segmented lists.
+- Added real-time interactive previews across Appearance, Home screen, Dock, Icons, Folders, and App drawer settings.
+- Redesigned the Updates and Changelog screens with morphing loading indicators, wavy download progress, and cleaner release notes.
+
+## Expanded customization
+
+- **Home screen & Dock:** Icon spacing, vertical padding, label color, configurable page indicators (Pill, Dots, Line, Hidden), wallpaper scrolling toggle, custom dock backgrounds, opacity, corner radius, height, padding, and an optional dock search bar.
+- **App drawer:** Background color themes (including AMOLED black), backdrop blur on Android 12+, sorting by name or recent installs/updates, search bar styles, and custom opening animations.
+- **Icons & Folders:** More adaptive shapes (Squircle, Teardrop, Pebble, Clover), automatic legacy icon masking, custom folder shapes and backgrounds, folder preview layouts (Grid, Fan, Stacked, Compact), folder grid dimensions, opening animations, and folder label controls.
+- **Appearance, Gestures & Presets:** Custom accent palettes alongside wallpaper dynamic colors, status bar toggle, animation speed and reduced motion mode, pinch and two-finger gestures, per-category resets, and shareable customization presets.
 <!-- user-notes-end -->
 
 ---

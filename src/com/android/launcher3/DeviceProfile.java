@@ -441,11 +441,17 @@ public class DeviceProfile {
                 mWorkspaceProfile
         );
 
-        int ubInset = Math.round(
-                LauncherPrefs.getPrefs(context).getInt("ub_padding", 0) * mMetrics.density);
-        if (ubInset != 0) {
-            mWorkspaceProfile.getWorkspacePadding().left += ubInset;
-            mWorkspaceProfile.getWorkspacePadding().right += ubInset;
+        android.content.SharedPreferences ubPrefs = LauncherPrefs.getPrefs(context);
+        int ubInset = Math.round(ubPrefs.getInt("ub_padding", 0) * mMetrics.density);
+        int ubSpacing = Math.round(ubPrefs.getInt("ub_home_spacing", 0) * mMetrics.density);
+        int ubTopInset = Math.round(ubPrefs.getInt("ub_home_top_padding", 0) * mMetrics.density);
+        if (ubInset != 0 || ubSpacing != 0) {
+            mWorkspaceProfile.getWorkspacePadding().left += ubInset + ubSpacing / 2;
+            mWorkspaceProfile.getWorkspacePadding().right += ubInset + ubSpacing / 2;
+        }
+        if (ubTopInset != 0 || ubSpacing != 0) {
+            mWorkspaceProfile.getWorkspacePadding().top += ubTopInset + ubSpacing / 2;
+            mWorkspaceProfile.getWorkspacePadding().bottom += ubSpacing / 2;
         }
 
         // Folder scaling requires correct workspace paddings

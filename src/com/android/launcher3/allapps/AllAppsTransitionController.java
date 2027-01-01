@@ -314,9 +314,26 @@ public class AllAppsTransitionController
         }
 
         // need to decide depending on the release velocity
+        String ubAnim = com.android.launcher3.Custom.drawerAnimation(mLauncher);
+        boolean reduced = com.android.launcher3.Custom.isReducedMotion(mLauncher);
+        Interpolator defaultInterp = DECELERATE_1_7;
+        if (!config.isUserControlled() && !reduced) {
+            if ("Spring".equals(ubAnim) && ALL_APPS.equals(toState)) {
+                defaultInterp = new android.view.animation.OvershootInterpolator(0.55f);
+            } else if ("Fade".equals(ubAnim)) {
+                defaultInterp = LINEAR;
+            }
+        }
         Interpolator verticalProgressInterpolator = config.getInterpolator(ANIM_VERTICAL_PROGRESS,
-                config.isUserControlled() ? LINEAR : DECELERATE_1_7);
+                config.isUserControlled() ? LINEAR : defaultInterp);
         Animator anim = createSpringAnimation(mProgress, targetProgress);
+        if (!config.isUserControlled() && !reduced && "Scale".equals(ubAnim) && ALL_APPS.equals(toState)) {
+            mAllAppScale.updateValue(0.92f);
+            builder.setFloat(mAllAppScale, com.android.launcher3.anim.AnimatedFloat.VALUE, 1f, DECELERATE_1_7);
+        } else if (!config.isUserControlled() && "Fade".equals(ubAnim) && ALL_APPS.equals(toState)) {
+            setProgress(targetProgress);
+            anim = createSpringAnimation(targetProgress, targetProgress);
+        }
         anim.addListener(new AnimatorListenerAdapter() {
             @Override
             public void onAnimationCancel(Animator animation) {

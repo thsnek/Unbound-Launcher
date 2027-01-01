@@ -289,8 +289,32 @@ public class ActivityAllAppsContainerView<T extends Context & ActivityContext>
             mSearchContainer.setFocusedByDefault(true);
         }
         mSearchUiManager = (SearchUiManager) mSearchContainer;
+        applyUnboundSearchBarStyle();
         if (!com.android.launcher3.LauncherPrefs.getPrefs(getContext()).getBoolean("ub_search", true)) {
             mSearchContainer.setVisibility(GONE);
+        }
+    }
+
+    private void applyUnboundSearchBarStyle() {
+        if (mSearchContainer == null) return;
+        String style = com.android.launcher3.Custom.drawerSearchStyle(getContext());
+        float density = getResources().getDisplayMetrics().density;
+        boolean dark = com.android.launcher3.Custom.isDark(getContext());
+        int surface = dark ? 0xFF23212C : 0xFFEEEAF7;
+        if ("Minimal".equals(style)) {
+            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            bg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+            bg.setCornerRadius(14 * density);
+            bg.setColor(android.graphics.Color.TRANSPARENT);
+            bg.setStroke(Math.max(1, Math.round(1.5f * density)),
+                    (com.android.launcher3.Custom.accentColor(getContext()) & 0xFFFFFF) | 0x88000000);
+            mSearchContainer.setBackground(bg);
+        } else if ("Rounded".equals(style)) {
+            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            bg.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+            bg.setCornerRadius(14 * density);
+            bg.setColor(surface);
+            mSearchContainer.setBackground(bg);
         }
     }
 

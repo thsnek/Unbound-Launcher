@@ -136,9 +136,32 @@ public class ClippedFolderIconLayoutRule {
         result[1] = top + (row * dy);
     }
 
+    private String mPreviewStyle = "Grid";
+
+    public void setPreviewStyle(String style) {
+        mPreviewStyle = style != null ? style : "Grid";
+    }
+
     private void getPosition(int index, int curNumItems, float[] result) {
         // The case of two items is homomorphic to the case of one.
         curNumItems = Math.max(curNumItems, 2);
+
+        float halfIconSize = (mIconSize * scaleForItem(curNumItems, 0)) / 2;
+        if ("Stacked".equals(mPreviewStyle)) {
+            float step = mAvailableSpace * 0.085f;
+            float base = mAvailableSpace / 2f - halfIconSize - step * (Math.min(curNumItems, 4) - 1) / 2f;
+            result[0] = base + index * step;
+            result[1] = base + index * step;
+            return;
+        }
+        if ("Fan".equals(mPreviewStyle)) {
+            int n = Math.min(curNumItems, 4);
+            float spread = mAvailableSpace * 0.24f;
+            float frac = n <= 1 ? 0f : (index / (float) (n - 1)) - 0.5f;
+            result[0] = mAvailableSpace / 2f + frac * spread * 2f - halfIconSize;
+            result[1] = mAvailableSpace / 2f + Math.abs(frac) * spread * 0.9f - halfIconSize;
+            return;
+        }
 
         // We model the preview as a circle of items starting in the appropriate piece of the
         // upper left quadrant (to achieve horizontal and vertical symmetry).
@@ -164,9 +187,8 @@ public class ClippedFolderIconLayoutRule {
             index = 3;
         }
 
-        float radius = getRadius(curNumItems);
+        float radius = getRadius(curNumItems) * ("Compact".equals(mPreviewStyle) ? 0.78f : 1f);
         double theta = theta0 + index * (2 * Math.PI / curNumItems) * direction;
-        float halfIconSize = (mIconSize * scaleForItem(curNumItems, 0)) / 2;
 
         // Map the location along the circle, and offset the coordinates to represent the center
         // of the icon, and to be based from the top / left of the preview area. The y component

@@ -395,6 +395,9 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
             String prefix = ubDrawer ? "drawer" : "home";
             setTextSize(TypedValue.COMPLEX_UNIT_PX,
                     getTextSize() * ubPrefs.getInt("ub_" + prefix + "_text", 100) / 100f);
+            if (!ubDrawer && !"Auto".equals(ubPrefs.getString("ub_home_label_color", "Auto"))) {
+                setTextColor(Custom.homeLabelColor(context, getCurrentTextColor()));
+            }
         }
         mIconSize = a.getDimensionPixelSize(R.styleable.BubbleTextView_iconSizeOverride,
                 ubDrawer || mDisplay == DISPLAY_WORKSPACE

@@ -109,11 +109,23 @@ public class FolderAnimationManager implements FolderAnimationCreator {
         mIsOpening = true;
 
         Resources res = mContent.getResources();
-        mDuration = res.getInteger(R.integer.config_materialFolderExpandDuration);
-        mDelay = res.getInteger(R.integer.config_folderDelay);
+        String folderAnim = com.android.launcher3.Custom.folderAnimation(mContext);
+        boolean reduced = com.android.launcher3.Custom.isReducedMotion(mContext);
+        int baseDuration = "Instant".equals(folderAnim) ? 1
+                : res.getInteger(R.integer.config_materialFolderExpandDuration);
+        mDuration = "Instant".equals(folderAnim) ? 1
+                : com.android.launcher3.Custom.animationDuration(mContext, baseDuration);
+        mDelay = ("Instant".equals(folderAnim) || reduced) ? 0
+                : res.getInteger(R.integer.config_folderDelay);
 
-        mFolderOpenInterpolator = AnimationUtils.loadInterpolator(mContext,
-                R.interpolator.standard_interpolator);
+        if ("Spring".equals(folderAnim) && !reduced) {
+            mFolderOpenInterpolator = new android.view.animation.OvershootInterpolator(0.85f);
+        } else if ("Fade".equals(folderAnim)) {
+            mFolderOpenInterpolator = new android.view.animation.LinearInterpolator();
+        } else {
+            mFolderOpenInterpolator = AnimationUtils.loadInterpolator(mContext,
+                    R.interpolator.standard_interpolator);
+        }
         mFolderCloseInterpolator = AnimationUtils.loadInterpolator(mContext,
                 R.interpolator.standard_interpolator);
         mLargeFolderPreviewItemOpenInterpolator = AnimationUtils.loadInterpolator(mContext,

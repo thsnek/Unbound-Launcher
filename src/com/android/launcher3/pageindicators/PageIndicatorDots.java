@@ -435,6 +435,11 @@ public class PageIndicatorDots extends View implements Insettable, PageIndicator
             return;
         }
 
+        String ubStyle = com.android.launcher3.Custom.pageIndicatorStyle(getContext());
+        if ("Hidden".equals(ubStyle)) {
+            return;
+        }
+
         if (mShouldAutoHide && mTotalScroll == 0) {
             mPaginationPaint.setAlpha(INVISIBLE_ALPHA);
             return;
@@ -446,6 +451,44 @@ public class PageIndicatorDots extends View implements Insettable, PageIndicator
 
         // Save the current alpha value, so we can reset to it again after drawing the dots
         int alpha = mPaginationPaint.getAlpha();
+
+        if ("Line".equals(ubStyle)) {
+            float totalWidth = Math.max(mDotRadius * 8, getWidth() * 0.42f);
+            float trackLeft = (getWidth() - totalWidth) / 2f;
+            float trackHeight = Math.max(mDotRadius * 0.9f, 3f);
+            float radius = trackHeight / 2f;
+            sTempRect.set(trackLeft, y - radius, trackLeft + totalWidth, y + radius);
+            mPaginationPaint.setAlpha((int) (alpha * 0.35f));
+            canvas.drawRoundRect(sTempRect, radius, radius, mPaginationPaint);
+            float segWidth = totalWidth / mNumPages;
+            float pos = mIsRtl ? (mNumPages - 1 - mCurrentPosition) : mCurrentPosition;
+            float activeLeft = trackLeft + Math.max(0f, Math.min(mNumPages - 1, pos)) * segWidth;
+            sTempRect.set(activeLeft, y - radius, activeLeft + segWidth, y + radius);
+            int savedColor = mPaginationPaint.getColor();
+            mPaginationPaint.setColor(com.android.launcher3.Custom.accentColor(getContext()));
+            mPaginationPaint.setAlpha(alpha);
+            canvas.drawRoundRect(sTempRect, radius, radius, mPaginationPaint);
+            mPaginationPaint.setColor(savedColor);
+            return;
+        }
+
+        if ("Dots".equals(ubStyle)) {
+            int nonActiveAlpha = (int) (alpha * DOT_ALPHA_FRACTION);
+            int savedColor = mPaginationPaint.getColor();
+            int accent = com.android.launcher3.Custom.accentColor(getContext());
+            float startX = ((float) getWidth() / 2) - (mCircleGap * ((float) mNumPages - 1) / 2);
+            float pos = mIsRtl ? (mNumPages - 1 - mCurrentPosition) : mCurrentPosition;
+            for (int i = 0; i < mNumPages; i++) {
+                float dist = Math.min(1f, Math.abs(pos - i));
+                float r = mDotRadius * (1.25f - 0.35f * dist);
+                mPaginationPaint.setColor(dist < 0.5f ? accent : savedColor);
+                mPaginationPaint.setAlpha(dist < 0.5f ? alpha : nonActiveAlpha);
+                canvas.drawCircle(startX + i * mCircleGap, y, r, mPaginationPaint);
+            }
+            mPaginationPaint.setColor(savedColor);
+            mPaginationPaint.setAlpha(alpha);
+            return;
+        }
 
         if (mEntryAnimationRadiusFactors != null) {
             x -= mDotRadius;

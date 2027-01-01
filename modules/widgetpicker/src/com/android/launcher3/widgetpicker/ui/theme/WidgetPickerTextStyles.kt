@@ -113,37 +113,31 @@ val LocalWidgetPickerTextStyles =
 fun defaultWidgetPickerTextStyles() =
     WidgetPickerTextStyles(
         // Titled bottom sheet
-        sheetTitle = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Medium),
+        sheetTitle = MaterialTheme.typography.headlineSmallEmphasized,
         sheetDescription = MaterialTheme.typography.bodyMedium,
 
         // Expandable list headers
-        expandableListHeaderTitle =
-            MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
-        expandableListHeaderSubTitle =
-            MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Normal),
+        expandableListHeaderTitle = MaterialTheme.typography.titleMedium,
+        expandableListHeaderSubTitle = MaterialTheme.typography.titleSmall,
 
         // Clickable List headers
-        selectedListHeaderTitle =
-            MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
-        unSelectedListHeaderTitle =
-            MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Normal),
-        selectedListHeaderSubTitle =
-            MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-        unSelectedListHeaderSubTitle =
-            MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Normal),
+        selectedListHeaderTitle = MaterialTheme.typography.titleMediumEmphasized,
+        unSelectedListHeaderTitle = MaterialTheme.typography.titleMedium,
+        selectedListHeaderSubTitle = MaterialTheme.typography.titleSmallEmphasized,
+        unSelectedListHeaderSubTitle = MaterialTheme.typography.titleSmall,
 
         // No widgets error
         noWidgetsErrorText = MaterialTheme.typography.bodyLarge,
 
         // Widget details
-        widgetLabel = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+        widgetLabel = MaterialTheme.typography.bodyMediumEmphasized,
         widgetSpanText = MaterialTheme.typography.labelLarge,
         widgetDescription = MaterialTheme.typography.labelMedium,
-        addWidgetButtonLabel = MaterialTheme.typography.labelLarge,
+        addWidgetButtonLabel = MaterialTheme.typography.labelLargeEmphasized,
 
         // Floating toolbar
         toolbarUnSelectedTabLabel = MaterialTheme.typography.labelLarge,
-        toolbarSelectedTabLabel = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+        toolbarSelectedTabLabel = MaterialTheme.typography.labelLargeEmphasized,
 
         // Search bar
         searchBarPlaceholderText =

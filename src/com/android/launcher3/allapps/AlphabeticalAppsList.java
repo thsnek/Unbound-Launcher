@@ -255,12 +255,14 @@ public class AlphabeticalAppsList implements AllAppsStore.OnUpdateListener {
                         .filter(mPrivateProviderManager.getItemInfoMatcher());
             }
         }
-        appSteam = appSteam.sorted(mAppNameComparator);
-        privateAppStream = privateAppStream.sorted(mAppNameComparator);
+        String ubSort = com.android.launcher3.Custom.drawerSortMode(mActivityContext.asContext());
+        java.util.Comparator<AppInfo> sortComparator = buildUnboundComparator(ubSort);
+        appSteam = appSteam.sorted(sortComparator);
+        privateAppStream = privateAppStream.sorted(sortComparator);
 
         // As a special case for some languages (currently only Simplified Chinese), we may need to
         // coalesce sections
-        if (mSortSections) {
+        if (mSortSections && "Name (A–Z)".equals(ubSort)) {
             // Compute the section headers. We use a TreeMap with the section name comparator to
             // ensure that the sections are ordered when we iterate over it later
             appSteam = appSteam.collect(Collectors.groupingBy(
@@ -278,6 +280,33 @@ public class AlphabeticalAppsList implements AllAppsStore.OnUpdateListener {
         if (mSearchResults.isEmpty()) {
             updateAdapterItems();
         }
+    }
+
+    private java.util.Comparator<AppInfo> buildUnboundComparator(String sortMode) {
+        if ("Name (Z–A)".equals(sortMode)) {
+            return (a, b) -> mAppNameComparator.compare(b, a);
+        }
+        if ("Recently installed".equals(sortMode) || "Most updated".equals(sortMode)) {
+            boolean useUpdated = "Most updated".equals(sortMode);
+            android.content.pm.PackageManager pm = mActivityContext.asContext().getPackageManager();
+            java.util.Map<String, Long> times = new java.util.HashMap<>();
+            java.util.function.Function<AppInfo, Long> timeOf = info -> {
+                String pkg = info.componentName != null ? info.componentName.getPackageName() : "";
+                return times.computeIfAbsent(pkg, p -> {
+                    try {
+                        android.content.pm.PackageInfo pi = pm.getPackageInfo(p, 0);
+                        return useUpdated ? pi.lastUpdateTime : pi.firstInstallTime;
+                    } catch (Exception e) {
+                        return 0L;
+                    }
+                });
+            };
+            return (a, b) -> {
+                int cmp = Long.compare(timeOf.apply(b), timeOf.apply(a));
+                return cmp != 0 ? cmp : mAppNameComparator.compare(a, b);
+            };
+        }
+        return mAppNameComparator;
     }
 
     /**

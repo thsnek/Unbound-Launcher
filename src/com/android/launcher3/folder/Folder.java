@@ -299,8 +299,24 @@ public class Folder extends AbstractFloatingView implements ClipPathView, DragSo
 
         mBackground = (GradientDrawable) Objects.requireNonNull(
                 ResourcesCompat.getDrawable(getResources(),
-                        R.drawable.round_rect_folder, getContext().getTheme()));
+                        R.drawable.round_rect_folder, getContext().getTheme())).mutate();
         mBackground.setCallback(this);
+        int defaultFolderBg = com.android.launcher3.util.Themes.getAttrColor(getContext(), R.attr.folderBackgroundColor);
+        int customFolderBg = com.android.launcher3.Custom.folderBackgroundColor(getContext(), defaultFolderBg);
+        if (customFolderBg != defaultFolderBg) {
+            mBackground.setColor(customFolderBg);
+        }
+        String fShape = com.android.launcher3.Custom.folderShape(getContext());
+        float density = getResources().getDisplayMetrics().density;
+        if ("Square".equals(fShape)) {
+            mBackground.setCornerRadius(10f * density);
+        } else if ("Rounded square".equals(fShape)) {
+            mBackground.setCornerRadius(20f * density);
+        } else if ("Pill".equals(fShape)) {
+            mBackground.setCornerRadius(36f * density);
+        } else if ("Squircle".equals(fShape)) {
+            mBackground.setCornerRadius(28f * density);
+        }
         mBoxSelectionHelper = enableWorkspaceSelection()
                 ? new BoxSelectionHelper(mActivityContext, this)
                 : null;

@@ -78,7 +78,12 @@ public class WorkspaceTouchListener extends GestureDetector.SimpleOnGestureListe
     private int mLongPressState = STATE_CANCELLED;
 
     private final GestureDetector mGestureDetector;
+    private final android.view.ScaleGestureDetector mScaleDetector;
     private final BoxSelectionHelper mBoxSelectionHelper;
+    private boolean mPinchConsumed = false;
+    private boolean mTwoFingerActive = false;
+    private boolean mTwoFingerConsumed = false;
+    private float mTwoFingerStartY = 0f;
 
     public WorkspaceTouchListener(Launcher launcher, Workspace<?> workspace) {
         mLauncher = launcher;
@@ -87,6 +92,34 @@ public class WorkspaceTouchListener extends GestureDetector.SimpleOnGestureListe
         // likely to cause movement.
         mTouchSlop = 2 * ViewConfiguration.get(launcher).getScaledTouchSlop();
         mGestureDetector = new GestureDetector(workspace.getContext(), this);
+        mScaleDetector = new android.view.ScaleGestureDetector(
+                workspace.getContext(),
+                new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                    private float mAccumScale = 1f;
+
+                    @Override
+                    public boolean onScaleBegin(android.view.ScaleGestureDetector detector) {
+                        mAccumScale = 1f;
+                        mPinchConsumed = false;
+                        return canHandleLongPress();
+                    }
+
+                    @Override
+                    public boolean onScale(android.view.ScaleGestureDetector detector) {
+                        if (mPinchConsumed || !canHandleLongPress()) return false;
+                        mAccumScale *= detector.getScaleFactor();
+                        if (mAccumScale < 0.78f) {
+                            mPinchConsumed = true;
+                            cancelLongPress();
+                            return com.android.launcher3.Gestures.run(mLauncher, "ub_pinch_in");
+                        } else if (mAccumScale > 1.28f) {
+                            mPinchConsumed = true;
+                            cancelLongPress();
+                            return com.android.launcher3.Gestures.run(mLauncher, "ub_pinch_out");
+                        }
+                        return false;
+                    }
+                });
         mBoxSelectionHelper = enableWorkspaceSelection()
                 ? new BoxSelectionHelper(launcher, workspace)
                 : null;
@@ -94,6 +127,7 @@ public class WorkspaceTouchListener extends GestureDetector.SimpleOnGestureListe
 
     @Override
     public boolean onFling(MotionEvent start, MotionEvent end, float vx, float vy) {
+        if (mPinchConsumed || mTwoFingerConsumed) return false;
         if (start == null || !canHandleLongPress() || Math.abs(vy) < 1.5f * Math.abs(vx)
                 || Math.abs(end.getY() - start.getY()) < mTouchSlop * 3) return false;
         return com.android.launcher3.Gestures.run(mLauncher, vy > 0 ? "ub_down" : "ub_up");
@@ -106,9 +140,35 @@ public class WorkspaceTouchListener extends GestureDetector.SimpleOnGestureListe
             mBoxSelectionHelper.onTouchEvent(ev);
         }
 
-        mGestureDetector.onTouchEvent(ev);
-
         int action = ev.getActionMasked();
+        if (action == ACTION_DOWN) {
+            mPinchConsumed = false;
+            mTwoFingerActive = false;
+            mTwoFingerConsumed = false;
+        } else if (action == MotionEvent.ACTION_POINTER_DOWN && ev.getPointerCount() == 2 && canHandleLongPress()) {
+            mTwoFingerActive = true;
+            mTwoFingerConsumed = false;
+            mTwoFingerStartY = (ev.getY(0) + ev.getY(1)) * 0.5f;
+            cancelLongPress();
+        } else if (action == MotionEvent.ACTION_MOVE && mTwoFingerActive && !mTwoFingerConsumed
+                && !mPinchConsumed && ev.getPointerCount() == 2 && canHandleLongPress()) {
+            float curY = (ev.getY(0) + ev.getY(1)) * 0.5f;
+            float dy = curY - mTwoFingerStartY;
+            if (Math.abs(dy) > mTouchSlop * 3.5f) {
+                mTwoFingerConsumed = true;
+                if (com.android.launcher3.Gestures.run(mLauncher, dy > 0 ? "ub_two_down" : "ub_two_up")) {
+                    return true;
+                }
+            }
+        } else if (action == ACTION_UP || action == ACTION_CANCEL) {
+            mTwoFingerActive = false;
+        }
+
+        mScaleDetector.onTouchEvent(ev);
+        mGestureDetector.onTouchEvent(ev);
+        if (mPinchConsumed || mTwoFingerConsumed) {
+            return true;
+        }
         if (action == ACTION_DOWN) {
             // Check if we can handle long press.
             boolean handleLongPress = canHandleLongPress();

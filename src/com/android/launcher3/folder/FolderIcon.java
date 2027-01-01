@@ -230,6 +230,18 @@ public class FolderIcon extends FrameLayout implements FloatingIconViewCompanion
             icon.mFolderName.applyLabel(folderInfo.title);
         }
         icon.mFolderName.setCompoundDrawablePadding(0);
+        boolean showFolderLabel = com.android.launcher3.Custom.folderShowLabel(icon.getContext());
+        if (!showFolderLabel) {
+            icon.mFolderName.setVisibility(View.INVISIBLE);
+        } else {
+            float labelScale = com.android.launcher3.Custom.folderLabelScale(icon.getContext());
+            if (Math.abs(labelScale - 1f) > 0.01f) {
+                icon.mFolderName.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,
+                        icon.mFolderName.getTextSize() * labelScale);
+            }
+        }
+        icon.mPreviewLayoutRule.setPreviewStyle(
+                com.android.launcher3.Custom.folderPreviewStyle(icon.getContext()));
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) icon.mFolderName.getLayoutParams();
         lp.topMargin = grid.getWorkspaceProfile().getIconSizePx()
                 + grid.getWorkspaceProfile().getIconDrawablePaddingPx();

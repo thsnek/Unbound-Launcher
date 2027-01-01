@@ -28,15 +28,19 @@ import androidx.compose.runtime.ReadOnlyComposable
  */
 @Composable
 fun WidgetPickerTheme(
-    colors: WidgetPickerColors = defaultWidgetPickerColors(),
-    textStyles: WidgetPickerTextStyles = defaultWidgetPickerTextStyles(),
+    colors: WidgetPickerColors? = null,
+    textStyles: WidgetPickerTextStyles? = null,
     content: @Composable () -> Unit,
 ) {
-    CompositionLocalProvider(
-        LocalWidgetPickerColors provides colors,
-        LocalWidgetPickerTextStyles provides textStyles,
-    ) {
-        content()
+    com.android.launcher3.settings.ui.UnboundExpressiveTheme {
+        val resolvedColors = colors ?: defaultWidgetPickerColors()
+        val resolvedStyles = textStyles ?: defaultWidgetPickerTextStyles()
+        CompositionLocalProvider(
+            LocalWidgetPickerColors provides resolvedColors,
+            LocalWidgetPickerTextStyles provides resolvedStyles,
+        ) {
+            content()
+        }
     }
 }
 

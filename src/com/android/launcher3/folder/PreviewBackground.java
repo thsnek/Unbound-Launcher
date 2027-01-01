@@ -243,14 +243,24 @@ public class PreviewBackground extends DelegatedCellDrawing {
     }
 
     public int getBgColor() {
-        return mBgColor;
+        return com.android.launcher3.Custom.folderBackgroundColor(mContext, mBgColor);
     }
 
     public void drawBackground(Canvas canvas) {
         mPaint.setStyle(Paint.Style.FILL);
-        mPaint.setColor(getBgColor());
+        int color = getBgColor();
+        if (color == Color.TRANSPARENT) return;
+        mPaint.setColor(color);
 
-        getShape().drawShape(canvas, getOffsetX(), getOffsetY(), getScaledRadius(), mPaint);
+        String ubShape = com.android.launcher3.Custom.folderShape(mContext);
+        if ("Circle".equals(ubShape)) {
+            getShape().drawShape(canvas, getOffsetX(), getOffsetY(), getScaledRadius(), mPaint);
+        } else {
+            float size = getScaledRadius() * 2f;
+            android.graphics.Path path = com.android.launcher3.Custom.buildShapePath(
+                    ubShape, getOffsetX(), getOffsetY(), size);
+            canvas.drawPath(path, mPaint);
+        }
         drawShadow(canvas);
     }
 

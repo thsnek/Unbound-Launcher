@@ -41,9 +41,13 @@ public class AllAppsState extends LauncherState {
 
     @Override
     public int getTransitionDuration(ActivityContext context, boolean isToState) {
-        return isToState
+        if ("Instant".equals(com.android.launcher3.Custom.drawerAnimation(context.asContext()))) {
+            return 1;
+        }
+        int base = isToState
                 ? context.getDeviceProfile().getAllAppsProfile().getOpenDuration()
                 : context.getDeviceProfile().getAllAppsProfile().getCloseDuration();
+        return com.android.launcher3.Custom.animationDuration(context.asContext(), base);
     }
 
     @Override

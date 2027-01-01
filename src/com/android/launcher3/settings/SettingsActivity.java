@@ -117,38 +117,23 @@ public class SettingsActivity extends FragmentActivity
         initialMode = com.android.launcher3.Custom.INSTANCE.prefs(this).getString("ub_mode", "System");
         super.onCreate(savedInstanceState);
         Intent intent = getIntent();
-        boolean main = !intent.hasExtra(EXTRA_FRAGMENT_ROOT_KEY)
-                && !intent.hasExtra(EXTRA_FRAGMENT_ARGS);
-        android.widget.FrameLayout content = new android.widget.FrameLayout(this);
-        content.setId(R.id.content_frame);
-        Chrome.install(this, content, main ? "Search settings" : null, R.drawable.ub_search, () -> {
-            Fragment current = getSupportFragmentManager().findFragmentById(R.id.content_frame);
-            if (current instanceof LauncherSettingsFragment) {
-                Chrome.search((LauncherSettingsFragment) current);
-            }
-        });
-
-        if (savedInstanceState == null) {
+        String root = intent.getStringExtra(EXTRA_FRAGMENT_ROOT_KEY);
+        if (root == null) {
             Bundle args = intent.getBundleExtra(EXTRA_FRAGMENT_ARGS);
-            if (args == null) {
-                args = new Bundle();
+            if (args != null) {
+                root = args.getString(EXTRA_FRAGMENT_ROOT_KEY);
             }
+        }
+        com.android.launcher3.settings.ui.SettingsComposeHost.mount(this, root);
+    }
 
-            String highlight = intent.getStringExtra(EXTRA_FRAGMENT_HIGHLIGHT_KEY);
-            if (!TextUtils.isEmpty(highlight)) {
-                args.putString(EXTRA_FRAGMENT_HIGHLIGHT_KEY, highlight);
-            }
-            String root = intent.getStringExtra(EXTRA_FRAGMENT_ROOT_KEY);
-            if (!TextUtils.isEmpty(root)) {
-                args.putString(EXTRA_FRAGMENT_ROOT_KEY, root);
-            }
-
-            final FragmentManager fm = getSupportFragmentManager();
-            final Fragment f = fm.getFragmentFactory().instantiate(getClassLoader(),
-                    getString(R.string.settings_fragment_name));
-            f.setArguments(args);
-            // Display the fragment as the main content.
-            fm.beginTransaction().replace(R.id.content_frame, f).commit();
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == DefaultLauncherHelper.REQ_DEFAULT_LAUNCHER
+                && DefaultLauncherHelper.isDefaultLauncher(this)) {
+            DefaultLauncherHelper.openHome(this);
+            finish();
         }
     }
 

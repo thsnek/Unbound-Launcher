@@ -1098,7 +1098,37 @@ public class Launcher extends StatefulActivity<LauncherState>
                 && DRAWER_OPEN_KEYBOARD.get(this)) {
             getAppsView().getSearchUiManager().focusSearchField();
         }
+        applyUnboundDrawerBlur(ALL_APPS.equals(state));
         setTitle(state);
+    }
+
+    private void applyUnboundDrawerBlur(boolean allAppsOpen) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            int blurPercent = Custom.drawerBlurRadius(this);
+            int radius = (allAppsOpen && blurPercent > 0) ? Math.max(4, blurPercent * 48 / 100) : 0;
+            try {
+                if (getWindow() != null) {
+                    getWindow().setBackgroundBlurRadius(radius);
+                }
+            } catch (Throwable ignored) {
+                // Device or window manager may not support window blur.
+            }
+        }
+    }
+
+    private void applyUnboundStatusBar() {
+        try {
+            androidx.core.view.WindowInsetsControllerCompat controller =
+                    androidx.core.view.WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+            if (Custom.showStatusBar(this)) {
+                controller.show(androidx.core.view.WindowInsetsCompat.Type.statusBars());
+            } else {
+                controller.setSystemBarsBehavior(
+                        androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(androidx.core.view.WindowInsetsCompat.Type.statusBars());
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     protected void setTitle(@NonNull LauncherState state) {
@@ -1126,6 +1156,10 @@ public class Launcher extends StatefulActivity<LauncherState>
             recreate();
             TraceHelper.INSTANCE.endSection();
             return;
+        }
+        applyUnboundStatusBar();
+        if (mHotseat != null) {
+            mHotseat.applyUnboundStyle(this);
         }
         if (!java.util.Objects.equals(mCustomIconRevision, Custom.iconRevision(this))) {
             mCustomIconRevision = Custom.iconRevision(this);

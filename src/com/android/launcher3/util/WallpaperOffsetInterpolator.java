@@ -103,6 +103,12 @@ public class WallpaperOffsetInterpolator {
         final int leftPageIndex = mIsRtl ? endIndex : 0;
         final int rightPageIndex = mIsRtl ? 0 : endIndex;
 
+        if (!com.android.launcher3.Custom.wallpaperScrollEnabled(mWorkspace.getContext())) {
+            out[0] = 1;
+            out[1] = 2;
+            return;
+        }
+
         // Calculate the scroll range
         int leftPageScrollX = mWorkspace.getScrollForPage(leftPageIndex);
         int rightPageScrollX = mWorkspace.getScrollForPage(rightPageIndex);
