@@ -320,6 +320,7 @@ public abstract class ArrowPopup<T extends ActivityContext> extends AbstractFloa
      * Shows the popup at the desired location.
      */
     public void show() {
+        com.android.launcher3.Custom.applyTypefaceTree(this);
         setupForDisplay();
         assignMarginsAndBackgrounds(this);
         if (shouldAddArrow()) {

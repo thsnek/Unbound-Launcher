@@ -579,6 +579,7 @@ public class Folder extends AbstractFloatingView implements ClipPathView, DragSo
         requestFocus();
         super.onAttachedToWindow();
         mFolderName.addOnFocusChangeListener(this);
+        com.android.launcher3.Custom.applyTypefaceTree(this);
     }
 
     @Override

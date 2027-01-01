@@ -8,6 +8,7 @@ import android.content.pm.LauncherApps
 import android.net.Uri
 import android.os.Build
 import android.os.Process
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -56,7 +57,7 @@ import com.android.launcher3.util.Executors
 
 enum class SettingsRoute(val id: String, val title: String, val subtitle: String, val categoryKey: String? = null) {
     ROOT("root", "Home settings", "Unbound", null),
-    APPEARANCE("appearance", "Appearance", "Theme, dynamic color, accent, status bar and motion", "appearance"),
+    APPEARANCE("appearance", "Appearance", "Theme, dynamic color, font, status bar and motion", "appearance"),
     HOME("home", "Home screen", "Grid, spacing, labels, padding, page indicator and lock", "home"),
     DOCK("dock", "Dock", "Visibility, icon count, background, radius and search bar", "dock"),
     DRAWER("drawer", "App drawer", "Grid, background, blur, sorting, hidden apps and animations", "drawer"),
@@ -262,6 +263,7 @@ private fun SettingsHubScreen(
             SearchEntry("Theme mode", "dark light system appearance", SettingsRoute.APPEARANCE),
             SearchEntry("Wallpaper dynamic colors", "monet material you color", SettingsRoute.APPEARANCE),
             SearchEntry("Custom accent color", "palette violet blue emerald rose", SettingsRoute.APPEARANCE),
+            SearchEntry("Font & typography", "typeface ttf otf serif monospace sans condensed custom font", SettingsRoute.APPEARANCE),
             SearchEntry("Background transparency", "surface alpha scrim opacity", SettingsRoute.APPEARANCE),
             SearchEntry("Status bar visibility", "hide show top bar clock", SettingsRoute.APPEARANCE),
             SearchEntry("Animation speed", "fast slow duration scale", SettingsRoute.APPEARANCE),
@@ -335,10 +337,13 @@ private fun SettingsHubScreen(
         },
     ) { innerPadding ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = innerPadding.calculateTopPadding() + 8.dp,
+                bottom = innerPadding.calculateBottomPadding() + 32.dp,
+            ),
         ) {
             // Clean M3 Expressive search bar
             item(key = "search_bar") {
@@ -459,11 +464,11 @@ private fun SettingsHubScreen(
             // Group 1: Look & Feel
             item(key = "hdr_style") { ExpressiveSectionHeader("Look & feel") }
             val lookRoutes = listOf(
-                Triple(SettingsRoute.APPEARANCE, R.drawable.ub_appearance, null),
-                Triple(SettingsRoute.ICONS, R.drawable.ub_home, null),
-                Triple(SettingsRoute.FOLDERS, R.drawable.ub_drawer, null),
+                Pair(SettingsRoute.APPEARANCE, R.drawable.ub_appearance),
+                Pair(SettingsRoute.ICONS, R.drawable.ub_icons),
+                Pair(SettingsRoute.FOLDERS, R.drawable.ub_folders),
             )
-            itemsIndexed(lookRoutes, key = { _, item -> item.first.id }) { idx, (r, iconRes, _) ->
+            itemsIndexed(lookRoutes, key = { _, item -> item.first.id }) { idx, (r, iconRes) ->
                 ExpressiveSettingsRow(
                     title = r.title,
                     subtitle = r.subtitle,
@@ -495,7 +500,7 @@ private fun SettingsHubScreen(
             item(key = "hdr_layout") { ExpressiveSectionHeader("Layout & navigation") }
             val layoutRoutes = listOf(
                 Pair(SettingsRoute.HOME, R.drawable.ub_home),
-                Pair(SettingsRoute.DOCK, R.drawable.ub_home),
+                Pair(SettingsRoute.DOCK, R.drawable.ub_dock),
                 Pair(SettingsRoute.DRAWER, R.drawable.ub_drawer),
                 Pair(SettingsRoute.GESTURES, R.drawable.ub_gestures),
             )
@@ -563,7 +568,22 @@ private fun SettingsHubScreen(
                     index = 1,
                     count = 3,
                     showChevron = true,
-                    leadingIcon = Icons.Rounded.Refresh,
+                    leadingContent = {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.tertiaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ub_updates),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    },
                     onClick = { context.startActivity(Intent(context, Updates::class.java)) },
                     modifier = Modifier.padding(bottom = 2.dp),
                 )
@@ -583,13 +603,13 @@ private fun SettingsHubScreen(
                             modifier = Modifier
                                 .size(40.dp)
                                 .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                                .background(MaterialTheme.colorScheme.tertiaryContainer),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ub_about),
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
                                 modifier = Modifier.size(20.dp),
                             )
                         }
@@ -614,17 +634,42 @@ private fun AppearanceSettingsScreen(
     var themeMode by remember(tick) { mutableStateOf(prefs.getString("ub_mode", "System") ?: "System") }
     var dynamicColor by remember(tick) { mutableStateOf(prefs.getBoolean("ub_dynamic_color", true)) }
     var accent by remember(tick) { mutableStateOf(prefs.getString("ub_accent", "Violet") ?: "Violet") }
+    var fontChoice by remember(tick) { mutableStateOf(Custom.fontChoice(context)) }
+    val hasCustomFont = remember(tick) { Custom.hasCustomFont(context) }
+    val customFontName = remember(tick) { Custom.customFontName(context) }
     var surfaceAlpha by remember(tick) { mutableIntStateOf(prefs.getInt("ub_surface_alpha", 100)) }
     var showStatusBar by remember(tick) { mutableStateOf(prefs.getBoolean("ub_status_bar", true)) }
     var animSpeed by remember(tick) { mutableIntStateOf(prefs.getInt("ub_anim_speed", 100)) }
     var reducedMotion by remember(tick) { mutableStateOf(prefs.getBoolean("ub_reduced_motion", false)) }
 
+    val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        Executors.UI_HELPER_EXECUTOR.execute {
+            val displayName = runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                }
+            }.getOrNull()
+            val ok = Custom.importCustomFont(context, uri, displayName)
+            Executors.MAIN_EXECUTOR.execute {
+                Toast.makeText(
+                    context,
+                    if (ok) "Custom font applied across Unbound" else "Couldn't load font — pick a valid .ttf or .otf file",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+
     CategoryScaffold("Appearance", onBack = onBack, onReset = onRequestReset) { padding ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = padding.calculateTopPadding() + 8.dp,
+                bottom = padding.calculateBottomPadding() + 36.dp,
+            ),
         ) {
             item {
                 AppearanceLivePreview(
@@ -705,6 +750,59 @@ private fun AppearanceSettingsScreen(
                         )
                     }
                 }
+            }
+
+            item { ExpressiveSectionHeader("Typography") }
+            item {
+                val fontShapes = ListItemDefaults.segmentedShapes(0, 2)
+                val fontChoices = if (hasCustomFont) Custom.FONT_OPTIONS + "Custom" else Custom.FONT_OPTIONS
+                Surface(
+                    shape = fontShapes.shape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 2.dp),
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Text("Launcher font", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = if (fontChoice == "Custom" && !customFontName.isNullOrBlank()) {
+                                "Active across home screen, app drawer, folders, popups, widgets and settings ($customFontName)"
+                            } else {
+                                "Applies to home screen, app drawer, folders, popups, widgets and settings"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        ExpressiveOptionChips(
+                            options = fontChoices,
+                            selected = fontChoice,
+                            onSelect = { picked ->
+                                fontChoice = picked
+                                prefs.edit().putString("ub_font", picked).apply()
+                                Custom.clearFontCache()
+                                Custom.changed(context)
+                            },
+                        )
+                    }
+                }
+            }
+            item {
+                ExpressiveSettingsRow(
+                    title = "Import custom font",
+                    subtitle = if (hasCustomFont) {
+                        "Loaded: ${customFontName ?: "Custom font"} · Tap to replace (.ttf / .otf)"
+                    } else {
+                        "Choose any .ttf or .otf font file from your device"
+                    },
+                    index = 1,
+                    count = 2,
+                    showChevron = true,
+                    onClick = {
+                        fontPicker.launch(arrayOf("font/*", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream", "*/*"))
+                    },
+                )
             }
 
             item { ExpressiveSectionHeader("Surfaces & display") }
@@ -813,10 +911,13 @@ private fun HomeSettingsScreen(
 
     CategoryScaffold("Home screen", onBack = onBack, onReset = onRequestReset) { padding ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = padding.calculateTopPadding() + 8.dp,
+                bottom = padding.calculateBottomPadding() + 36.dp,
+            ),
         ) {
             item {
                 HomeLivePreview(
@@ -1090,10 +1191,13 @@ private fun DockSettingsScreen(
 
     CategoryScaffold("Dock", onBack = onBack, onReset = onRequestReset) { padding ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = padding.calculateTopPadding() + 8.dp,
+                bottom = padding.calculateBottomPadding() + 36.dp,
+            ),
         ) {
             item {
                 DockLivePreview(
@@ -1295,10 +1399,13 @@ private fun DrawerSettingsScreen(
 
     CategoryScaffold("App drawer", onBack = onBack, onReset = onRequestReset) { padding ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = padding.calculateTopPadding() + 8.dp,
+                bottom = padding.calculateBottomPadding() + 36.dp,
+            ),
         ) {
             item {
                 DrawerLivePreview(
@@ -1593,10 +1700,13 @@ private fun IconsSettingsScreen(
 
     CategoryScaffold("Icons", onBack = onBack, onReset = onRequestReset) { padding ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = padding.calculateTopPadding() + 8.dp,
+                bottom = padding.calculateBottomPadding() + 36.dp,
+            ),
         ) {
             item {
                 IconsLivePreview(
@@ -1754,10 +1864,13 @@ private fun FoldersSettingsScreen(
 
     CategoryScaffold("Folders", onBack = onBack, onReset = onRequestReset) { padding ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = padding.calculateTopPadding() + 8.dp,
+                bottom = padding.calculateBottomPadding() + 36.dp,
+            ),
         ) {
             item {
                 FolderLivePreview(
@@ -1983,10 +2096,13 @@ private fun GesturesSettingsScreen(
 
     CategoryScaffold("Gestures", subtitle = "On empty home screen space", onBack = onBack, onReset = onRequestReset) { padding ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = padding.calculateTopPadding() + 8.dp,
+                bottom = padding.calculateBottomPadding() + 36.dp,
+            ),
         ) {
             item { ExpressiveSectionHeader("Single finger") }
             itemsIndexed(singleFinger, key = { _, g -> g.first }) { idx, (key, title, def) ->
@@ -2095,10 +2211,13 @@ private fun BackupPresetsScreen(onBack: () -> Unit) {
 
     CategoryScaffold("Backup & presets", onBack = onBack) { padding ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = padding.calculateTopPadding() + 8.dp,
+                bottom = padding.calculateBottomPadding() + 36.dp,
+            ),
         ) {
             item { ExpressiveSectionHeader("Full layout backups") }
             item {

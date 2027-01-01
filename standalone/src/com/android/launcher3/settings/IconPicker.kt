@@ -172,7 +172,7 @@ private fun IconPickerScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
+                .padding(top = innerPadding.calculateTopPadding())
                 .padding(horizontal = 16.dp),
         ) {
             OutlinedTextField(
@@ -213,7 +213,7 @@ private fun IconPickerScreen(
                 }
                 else -> LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 28.dp),
+                    contentPadding = PaddingValues(bottom = innerPadding.calculateBottomPadding() + 28.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     itemsIndexed(filtered, key = { _, app -> app.key }) { idx, app ->

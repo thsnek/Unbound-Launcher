@@ -103,18 +103,8 @@ public class SettingsActivity extends FragmentActivity
         super.attachBaseContext(com.android.launcher3.Custom.themed(base));
     }
 
-    private String initialMode;
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (!java.util.Objects.equals(initialMode, com.android.launcher3.Custom.INSTANCE
-                .prefs(this).getString("ub_mode", "System"))) recreate();
-    }
-
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        initialMode = com.android.launcher3.Custom.INSTANCE.prefs(this).getString("ub_mode", "System");
         super.onCreate(savedInstanceState);
         Intent intent = getIntent();
         String root = intent.getStringExtra(EXTRA_FRAGMENT_ROOT_KEY);

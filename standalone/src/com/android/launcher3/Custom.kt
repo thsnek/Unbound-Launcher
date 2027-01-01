@@ -72,6 +72,7 @@ object Custom {
     val DRAWER_SORTS = listOf("Name (A–Z)", "Name (Z–A)", "Recently installed", "Most updated")
     val DRAWER_SEARCH_STYLES = listOf("Pill", "Rounded", "Minimal")
     val DRAWER_ANIMS = listOf("Spring", "Slide", "Fade", "Scale", "Instant")
+    val FONT_OPTIONS = listOf("System", "Sans", "Medium", "Condensed", "Light", "Serif", "Monospace")
 
     val INT_LIMITS: Map<String, IntRange> = mapOf(
         "ub_home_icon" to 65..115,
@@ -105,11 +106,118 @@ object Custom {
     )
 
     val STRING_KEYS = GESTURE_KEYS + setOf(
-        "ub_mode", "ub_accent", "ub_pack", "ub_shape", "ub_home_label_color",
+        "ub_mode", "ub_accent", "ub_font", "ub_pack", "ub_shape", "ub_home_label_color",
         "ub_page_indicator", "ub_dock_bg", "ub_drawer_bg", "ub_drawer_sort",
         "ub_drawer_search_style", "ub_drawer_anim", "ub_folder_shape",
         "ub_folder_bg", "ub_folder_preview", "ub_folder_anim"
     )
+
+    @Volatile private var cachedFontKey: String? = null
+    @Volatile private var cachedTypeface: Typeface? = null
+
+    @JvmStatic fun fontChoice(c: Context): String = prefs(c).getString("ub_font", "System") ?: "System"
+    @JvmStatic fun customFontName(c: Context): String? = prefs(c).getString("ub_font_name", null)
+    @JvmStatic fun hasCustomFont(c: Context): Boolean {
+        val file = prefs(c).getString("ub_font_file", null) ?: return false
+        return File(c.applicationContext.filesDir, file).isFile
+    }
+
+    fun clearFontCache() {
+        cachedFontKey = null
+        cachedTypeface = null
+    }
+
+    @JvmStatic fun typeface(c: Context): Typeface? {
+        val p = prefs(c)
+        val choice = p.getString("ub_font", "System") ?: "System"
+        if (choice == "System") return null
+        val fileName = p.getString("ub_font_file", null).orEmpty()
+        val cacheKey = "$choice:$fileName"
+        if (cachedFontKey == cacheKey) return cachedTypeface
+        val tf = when (choice) {
+            "Sans" -> Typeface.SANS_SERIF
+            "Medium" -> Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            "Condensed" -> Typeface.create("sans-serif-condensed", Typeface.NORMAL)
+            "Light" -> Typeface.create("sans-serif-light", Typeface.NORMAL)
+            "Serif" -> Typeface.SERIF
+            "Monospace" -> Typeface.MONOSPACE
+            "Custom" -> {
+                val f = if (fileName.isNotEmpty()) File(c.applicationContext.filesDir, fileName) else null
+                if (f != null && f.isFile) runCatching { Typeface.createFromFile(f) }.getOrNull() else null
+            }
+            else -> null
+        }
+        cachedFontKey = cacheKey
+        cachedTypeface = tf
+        return tf
+    }
+
+    @JvmStatic fun applyTypeface(view: android.widget.TextView?) {
+        if (view == null) return
+        val tf = typeface(view.context) ?: return
+        val style = view.typeface?.style ?: Typeface.NORMAL
+        view.setTypeface(tf, style)
+    }
+
+    @JvmStatic fun applyTypefaceTree(root: android.view.View?) {
+        if (root == null) return
+        val tf = typeface(root.context) ?: return
+        fun walk(v: android.view.View) {
+            if (v is android.widget.TextView) {
+                val style = v.typeface?.style ?: Typeface.NORMAL
+                v.setTypeface(tf, style)
+            } else if (v is android.view.ViewGroup) {
+                for (i in 0 until v.childCount) walk(v.getChildAt(i))
+            }
+        }
+        walk(root)
+    }
+
+    fun importCustomFont(c: Context, uri: android.net.Uri, displayName: String?): Boolean {
+        val app = c.applicationContext
+        val tmp = File(app.cacheDir, "font-import-${UUID.randomUUID()}.ttf")
+        return try {
+            val maxBytes = 10 * 1024 * 1024
+            requireNotNull(app.contentResolver.openInputStream(uri)).use { input ->
+                tmp.outputStream().use { out ->
+                    val buf = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        total += n
+                        require(total <= maxBytes)
+                        out.write(buf, 0, n)
+                    }
+                    require(total > 64)
+                }
+            }
+            // Validate font parses cleanly
+            val parsed = Typeface.createFromFile(tmp)
+            require(parsed != null)
+            val targetName = "custom-font-${UUID.randomUUID()}.ttf"
+            val target = File(app.filesDir, targetName)
+            tmp.copyTo(target, overwrite = true)
+            // Remove previous custom font file if any
+            prefs(app).getString("ub_font_file", null)?.let { old ->
+                if (old != targetName) File(app.filesDir, old).delete()
+            }
+            val cleanLabel = displayName?.substringAfterLast('/')?.substringBeforeLast('.')?.take(40)
+                ?.takeIf { it.isNotBlank() } ?: "Custom font"
+            prefs(app).edit()
+                .putString("ub_font", "Custom")
+                .putString("ub_font_file", targetName)
+                .putString("ub_font_name", cleanLabel)
+                .apply()
+            clearFontCache()
+            changed(app)
+            true
+        } catch (_: Throwable) {
+            false
+        } finally {
+            tmp.delete()
+        }
+    }
 
     @JvmStatic fun isDark(c: Context): Boolean {
         return when (prefs(c).getString("ub_mode", "System")) {
@@ -193,8 +301,10 @@ object Custom {
         val edit = prefs(c).edit()
         when (category) {
             "appearance" -> {
-                listOf("ub_mode", "ub_dynamic_color", "ub_accent", "ub_surface_alpha",
-                    "ub_status_bar", "ub_anim_speed", "ub_reduced_motion").forEach(edit::remove)
+                prefs(c).getString("ub_font_file", null)?.let { File(c.applicationContext.filesDir, it).delete() }
+                listOf("ub_mode", "ub_dynamic_color", "ub_accent", "ub_font", "ub_font_file", "ub_font_name",
+                    "ub_surface_alpha", "ub_status_bar", "ub_anim_speed", "ub_reduced_motion").forEach(edit::remove)
+                clearFontCache()
             }
             "home" -> {
                 listOf("ub_cols", "ub_rows", "ub_home_icon", "ub_home_spacing", "ub_home_text",

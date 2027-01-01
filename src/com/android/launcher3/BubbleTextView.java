@@ -404,6 +404,7 @@ public class BubbleTextView extends TextView implements ItemInfoUpdateReceiver,
                         ? defaultIconSize * ubPrefs.getInt(ubDrawer ? "ub_drawer_icon" : "ub_home_icon", 100) / 100
                         : defaultIconSize);
         a.recycle();
+        Custom.applyTypeface(this);
 
         mRunningAppIndicatorHeight =
                 getResources().getDimensionPixelSize(R.dimen.taskbar_running_app_indicator_height);

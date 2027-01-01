@@ -244,6 +244,7 @@ public abstract class AbstractSlideInView<T extends Context & ActivityContext>
     protected void onOpenCloseAnimationPending(PendingAnimation animation) {}
 
     protected void attachToContainer() {
+        com.android.launcher3.Custom.applyTypefaceTree(this);
         if (mColorScrim != null) {
             getPopupContainer().addView(mColorScrim);
         }

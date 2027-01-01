@@ -214,10 +214,13 @@ internal fun UpdatesExpressiveScreen(
         },
     ) { innerPadding ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 36.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = innerPadding.calculateTopPadding() + 8.dp,
+                bottom = innerPadding.calculateBottomPadding() + 36.dp,
+            ),
         ) {
             // Expressive hero status block
             item(key = "hero") {
@@ -277,11 +280,15 @@ internal fun UpdatesExpressiveScreen(
                                         contentColor = MaterialTheme.colorScheme.onPrimary,
                                         size = 64.dp,
                                     ) {
-                                        Icon(
-                                            imageVector = if (stage == Stage.READY) Icons.Rounded.Check else Icons.Rounded.Refresh,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(28.dp),
-                                        )
+                                        if (stage == Stage.READY) {
+                                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(28.dp))
+                                        } else {
+                                            Icon(
+                                                painter = androidx.compose.ui.res.painterResource(com.android.launcher3.R.drawable.ub_updates),
+                                                contentDescription = null,
+                                                modifier = Modifier.size(28.dp),
+                                            )
+                                        }
                                     }
                                     Stage.DOWNLOAD -> ContainedLoadingIndicator(
                                         modifier = Modifier.size(64.dp),

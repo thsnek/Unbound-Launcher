@@ -159,6 +159,51 @@ fun UnboundExpressiveTheme(
         if (reducedMotion) MotionScheme.standard() else MotionScheme.expressive()
     }
 
+    val fontKey = remember(tick) {
+        "${prefs.getString("ub_font", "System")}:${prefs.getString("ub_font_file", "")}"
+    }
+    val typography = remember(fontKey, context) {
+        val tf = Custom.typeface(context)
+        if (tf == null) {
+            Typography()
+        } else {
+            val ff = androidx.compose.ui.text.font.FontFamily(tf)
+            val base = Typography()
+            Typography(
+                displayLarge = base.displayLarge.copy(fontFamily = ff),
+                displayMedium = base.displayMedium.copy(fontFamily = ff),
+                displaySmall = base.displaySmall.copy(fontFamily = ff),
+                headlineLarge = base.headlineLarge.copy(fontFamily = ff),
+                headlineMedium = base.headlineMedium.copy(fontFamily = ff),
+                headlineSmall = base.headlineSmall.copy(fontFamily = ff),
+                titleLarge = base.titleLarge.copy(fontFamily = ff),
+                titleMedium = base.titleMedium.copy(fontFamily = ff),
+                titleSmall = base.titleSmall.copy(fontFamily = ff),
+                bodyLarge = base.bodyLarge.copy(fontFamily = ff),
+                bodyMedium = base.bodyMedium.copy(fontFamily = ff),
+                bodySmall = base.bodySmall.copy(fontFamily = ff),
+                labelLarge = base.labelLarge.copy(fontFamily = ff),
+                labelMedium = base.labelMedium.copy(fontFamily = ff),
+                labelSmall = base.labelSmall.copy(fontFamily = ff),
+                displayLargeEmphasized = base.displayLargeEmphasized.copy(fontFamily = ff),
+                displayMediumEmphasized = base.displayMediumEmphasized.copy(fontFamily = ff),
+                displaySmallEmphasized = base.displaySmallEmphasized.copy(fontFamily = ff),
+                headlineLargeEmphasized = base.headlineLargeEmphasized.copy(fontFamily = ff),
+                headlineMediumEmphasized = base.headlineMediumEmphasized.copy(fontFamily = ff),
+                headlineSmallEmphasized = base.headlineSmallEmphasized.copy(fontFamily = ff),
+                titleLargeEmphasized = base.titleLargeEmphasized.copy(fontFamily = ff),
+                titleMediumEmphasized = base.titleMediumEmphasized.copy(fontFamily = ff),
+                titleSmallEmphasized = base.titleSmallEmphasized.copy(fontFamily = ff),
+                bodyLargeEmphasized = base.bodyLargeEmphasized.copy(fontFamily = ff),
+                bodyMediumEmphasized = base.bodyMediumEmphasized.copy(fontFamily = ff),
+                bodySmallEmphasized = base.bodySmallEmphasized.copy(fontFamily = ff),
+                labelLargeEmphasized = base.labelLargeEmphasized.copy(fontFamily = ff),
+                labelMediumEmphasized = base.labelMediumEmphasized.copy(fontFamily = ff),
+                labelSmallEmphasized = base.labelSmallEmphasized.copy(fontFamily = ff),
+            )
+        }
+    }
+
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
@@ -178,7 +223,7 @@ fun UnboundExpressiveTheme(
     MaterialExpressiveTheme(
         colorScheme = colorScheme,
         motionScheme = motionScheme,
-        typography = Typography(),
+        typography = typography,
         content = content,
     )
 }

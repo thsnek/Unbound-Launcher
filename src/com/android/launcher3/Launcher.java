@@ -1252,7 +1252,8 @@ public class Launcher extends StatefulActivity<LauncherState>
         mWorkspace.initParentViews(mDragLayer);
         mOverviewPanel = findViewById(R.id.overview_panel);
         mHotseat = findViewById(R.id.hotseat);
-        if (!LauncherPrefs.getPrefs(this).getBoolean("ub_dock", true)) mHotseat.setVisibility(View.GONE);
+        mHotseat.applyUnboundStyle(this);
+        applyUnboundStatusBar();
         mHotseat.setWorkspace(mWorkspace);
 
         // Setup the drag layer
@@ -1288,6 +1289,7 @@ public class Launcher extends StatefulActivity<LauncherState>
 
         mItemInflater = new ItemInflater<>(this, mAppWidgetHolder, getItemOnClickListener(),
                 mFocusHandler, new CellLayout(mWorkspace.getContext(), mWorkspace));
+        Custom.applyTypefaceTree(mDragLayer);
     }
 
     /**

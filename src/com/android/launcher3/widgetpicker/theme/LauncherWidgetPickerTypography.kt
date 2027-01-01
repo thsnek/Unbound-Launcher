@@ -17,6 +17,10 @@
 package com.android.launcher3.widgetpicker.theme
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import com.android.launcher3.Custom
 import com.android.launcher3.R
 import com.android.launcher3.util.compose.textStyleFromResource
 import com.android.launcher3.widgetpicker.ui.theme.WidgetPickerTextStyles
@@ -27,28 +31,34 @@ import com.android.launcher3.widgetpicker.ui.theme.WidgetPickerTextStyles
  */
 @Composable
 fun launcherWidgetPickerTextStyles(): WidgetPickerTextStyles {
-    val searchBarTextStyle = textStyleFromResource(R.style.WidgetSearchBarText)
-    val widgetHeaderTitleStyle = textStyleFromResource(R.style.WidgetListHeader_Title)
-    val widgetHeaderSubTitleStyle = textStyleFromResource(R.style.WidgetListHeader_SubTitle)
+    val customFamily = Custom.typeface(LocalContext.current)?.let { FontFamily(it) }
+    @Composable
+    fun styled(resId: Int): TextStyle {
+        val base = textStyleFromResource(resId)
+        return if (customFamily != null) base.copy(fontFamily = customFamily) else base
+    }
+
+    val searchBarTextStyle = styled(R.style.WidgetSearchBarText)
+    val widgetHeaderTitleStyle = styled(R.style.WidgetListHeader_Title)
+    val widgetHeaderSubTitleStyle = styled(R.style.WidgetListHeader_SubTitle)
 
     return WidgetPickerTextStyles(
-        sheetTitle = textStyleFromResource(R.style.WidgetsTitle),
-        sheetDescription = textStyleFromResource(R.style.WidgetPickerDescription),
+        sheetTitle = styled(R.style.WidgetsTitle),
+        sheetDescription = styled(R.style.WidgetPickerDescription),
         expandableListHeaderTitle = widgetHeaderTitleStyle,
         expandableListHeaderSubTitle = widgetHeaderSubTitleStyle,
         unSelectedListHeaderTitle = widgetHeaderTitleStyle,
-        selectedListHeaderTitle = textStyleFromResource(R.style.WidgetListHeader_Title_Selected),
+        selectedListHeaderTitle = styled(R.style.WidgetListHeader_Title_Selected),
         unSelectedListHeaderSubTitle = widgetHeaderSubTitleStyle,
-        selectedListHeaderSubTitle =
-            textStyleFromResource(R.style.WidgetListHeader_SubTitle_Selected),
-        widgetLabel = textStyleFromResource(R.style.WidgetLabel),
-        widgetDescription = textStyleFromResource(R.style.WidgetDescription),
-        widgetSpanText = textStyleFromResource(R.style.WidgetDims),
-        addWidgetButtonLabel = textStyleFromResource(R.style.WidgetAddButton),
-        toolbarUnSelectedTabLabel = textStyleFromResource(R.style.WidgetToolbarTabLabel),
-        toolbarSelectedTabLabel = textStyleFromResource(R.style.WidgetToolbarTabLabel_Selected),
+        selectedListHeaderSubTitle = styled(R.style.WidgetListHeader_SubTitle_Selected),
+        widgetLabel = styled(R.style.WidgetLabel),
+        widgetDescription = styled(R.style.WidgetDescription),
+        widgetSpanText = styled(R.style.WidgetDims),
+        addWidgetButtonLabel = styled(R.style.WidgetAddButton),
+        toolbarUnSelectedTabLabel = styled(R.style.WidgetToolbarTabLabel),
+        toolbarSelectedTabLabel = styled(R.style.WidgetToolbarTabLabel_Selected),
         searchBarText = searchBarTextStyle,
         searchBarPlaceholderText = searchBarTextStyle,
-        noWidgetsErrorText = textStyleFromResource(R.style.WidgetErrorText),
+        noWidgetsErrorText = styled(R.style.WidgetErrorText),
     )
 }

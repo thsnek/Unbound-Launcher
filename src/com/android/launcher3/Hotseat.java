@@ -525,11 +525,20 @@ public class Hotseat extends CellLayout implements Insettable {
             if (mUbDockSearch instanceof android.widget.TextView tv) {
                 tv.setTextColor(fgColor);
                 tv.setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(Custom.accentColor(launcher)));
+                Custom.applyTypeface(tv);
             }
             mUbDockSearch.setVisibility(View.VISIBLE);
+            if (container != null) {
+                container.setTranslationY(-Math.round(24 * density));
+            }
             requestLayout();
-        } else if (mUbDockSearch != null) {
-            mUbDockSearch.setVisibility(View.GONE);
+        } else {
+            if (mUbDockSearch != null) {
+                mUbDockSearch.setVisibility(View.GONE);
+            }
+            if (container != null) {
+                container.setTranslationY(0f);
+            }
         }
     }
 

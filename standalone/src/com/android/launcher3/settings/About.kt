@@ -188,10 +188,13 @@ private fun ChangelogScreen(
         },
     ) { innerPadding ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 36.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = innerPadding.calculateTopPadding() + 8.dp,
+                bottom = innerPadding.calculateBottomPadding() + 36.dp,
+            ),
         ) {
             item {
                 ReleaseNotesExpressiveBody(
@@ -226,10 +229,13 @@ private fun LicensesScreen(
         },
     ) { innerPadding ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = innerPadding.calculateTopPadding() + 8.dp,
+                bottom = innerPadding.calculateBottomPadding() + 36.dp,
+            ),
         ) {
             item {
                 Surface(
@@ -281,10 +287,13 @@ private fun AboutMainScreen(
         },
     ) { innerPadding ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 36.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = innerPadding.calculateTopPadding() + 8.dp,
+                bottom = innerPadding.calculateBottomPadding() + 36.dp,
+            ),
         ) {
             // Hero Identity Block
             item(key = "hero") {
@@ -352,7 +361,7 @@ private fun AboutMainScreen(
                                 onClick = onCheckUpdates,
                                 shapes = ButtonDefaults.shapes(),
                             ) {
-                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(painterResource(R.drawable.ub_updates), contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
                                 Text("Check for updates")
                             }
@@ -377,7 +386,12 @@ private fun AboutMainScreen(
                         count = 3,
                         showChevron = true,
                         leadingContent = {
-                            Icon(painterResource(R.drawable.ub_github), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                            Box(
+                                modifier = Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(painterResource(R.drawable.ub_github), contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(20.dp))
+                            }
                         },
                         onClick = onGitHub,
                     )
@@ -388,7 +402,12 @@ private fun AboutMainScreen(
                         count = 3,
                         showChevron = true,
                         leadingContent = {
-                            Icon(painterResource(R.drawable.ub_issue), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                            Box(
+                                modifier = Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(painterResource(R.drawable.ub_issue), contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(20.dp))
+                            }
                         },
                         onClick = onIssue,
                     )
@@ -399,7 +418,12 @@ private fun AboutMainScreen(
                         count = 3,
                         showChevron = true,
                         leadingContent = {
-                            Icon(painterResource(R.drawable.ub_licenses), contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+                            Box(
+                                modifier = Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(painterResource(R.drawable.ub_licenses), contentDescription = null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(20.dp))
+                            }
                         },
                         onClick = onLicenses,
                     )
@@ -416,7 +440,12 @@ private fun AboutMainScreen(
                         count = 3,
                         showChevron = true,
                         leadingContent = {
-                            Icon(painterResource(R.drawable.ub_lineageos), contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(22.dp))
+                            Box(
+                                modifier = Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(painterResource(R.drawable.ub_lineageos), contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(20.dp))
+                            }
                         },
                         onClick = { onOpenUrl("https://lineageos.org/") },
                     )
@@ -427,7 +456,12 @@ private fun AboutMainScreen(
                         count = 3,
                         showChevron = true,
                         leadingContent = {
-                            Icon(painterResource(R.drawable.ub_home), contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(22.dp))
+                            Box(
+                                modifier = Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(painterResource(R.drawable.ub_home), contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(20.dp))
+                            }
                         },
                         onClick = { onOpenUrl("https://github.com/LineageOS/android_packages_apps_Launcher3") },
                     )
@@ -438,7 +472,12 @@ private fun AboutMainScreen(
                         count = 3,
                         showChevron = true,
                         leadingContent = {
-                            Icon(painterResource(R.drawable.ub_android), contentDescription = null, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(22.dp))
+                            Box(
+                                modifier = Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(painterResource(R.drawable.ub_android), contentDescription = null, tint = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.size(20.dp))
+                            }
                         },
                         onClick = { onOpenUrl("https://source.android.com/") },
                     )
