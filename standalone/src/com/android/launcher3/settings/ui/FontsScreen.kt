@@ -102,19 +102,22 @@ fun FontsSettingsScreen(
         }
     }
 
-    // Merge and deduplicate: System -> Downloaded -> Bundled -> Online Google Fonts -> Device fonts
+    // Merge and deduplicate: Default (Roboto Flex) -> Downloaded -> Bundled -> Online Google Fonts -> System -> Device fonts
     val allEntries = remember(googleCatalog, deviceFonts, downloadedFonts) {
         val seenNames = HashSet<String>()
         val result = ArrayList<Fonts.FontEntry>(googleCatalog.size + deviceFonts.size + 40)
-        for (s in Fonts.SYSTEM_STYLES) {
-            result.add(s)
-            seenNames.add(s.name.lowercase())
+        val defaultEntry = Fonts.BUNDLED.firstOrNull { it.id == Fonts.DEFAULT_FONT_ID }
+        if (defaultEntry != null && seenNames.add(defaultEntry.name.lowercase())) {
+            result.add(defaultEntry)
         }
         for (d in downloadedFonts) {
             if (seenNames.add(d.name.lowercase())) result.add(d)
         }
         for (b in Fonts.BUNDLED) {
             if (seenNames.add(b.name.lowercase())) result.add(b)
+        }
+        for (s in Fonts.SYSTEM_STYLES) {
+            if (seenNames.add(s.name.lowercase())) result.add(s)
         }
         for (g in googleCatalog) {
             if (seenNames.add(g.name.lowercase())) result.add(g)

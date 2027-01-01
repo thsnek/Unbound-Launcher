@@ -160,14 +160,13 @@ fun UnboundExpressiveTheme(
     }
 
     val fontKey = remember(tick) {
-        "${prefs.getString("ub_font", "System")}:${prefs.getString("ub_font_file", "")}"
+        "${Custom.fontChoice(context)}:${prefs.getString("ub_font_file", "")}"
     }
     val typography = remember(fontKey, context) {
-        val tf = Custom.typeface(context)
-        if (tf == null) {
+        val ff = com.android.launcher3.Fonts.composeFontFamily(context)
+        if (ff == null) {
             Typography()
         } else {
-            val ff = androidx.compose.ui.text.font.FontFamily(tf)
             val base = Typography()
             Typography(
                 displayLarge = base.displayLarge.copy(fontFamily = ff),

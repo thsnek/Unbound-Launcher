@@ -5,6 +5,11 @@ import android.graphics.Typeface
 import android.graphics.fonts.FontStyle
 import android.graphics.fonts.SystemFonts
 import android.util.LruCache
+import androidx.compose.ui.text.font.Font as ComposeFont
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle as ComposeFontStyle
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -16,12 +21,16 @@ import java.util.UUID
 
 /**
  * Unified font catalog & loader for Unbound:
- * - 26 bundled offline Google Fonts in assets/fonts/
+ * - Roboto Flex as the default launcher-wide font
+ * - 27 bundled offline Google Fonts in assets/fonts/
  * - Live Google Fonts API catalog (1,900+ fonts) with live per-row previews & one-tap .ttf download
  * - All OEM/ROM device fonts discovered via Android's SystemFonts API
  * - Custom .ttf / .otf file import and direct URL download
  */
 object Fonts {
+    const val DEFAULT_FONT_ID = "asset:fonts/roboto_flex.ttf"
+    const val DEFAULT_FONT_NAME = "Roboto Flex"
+
     enum class Source {
         SYSTEM,
         BUNDLED,
@@ -44,6 +53,7 @@ object Fonts {
     val CATEGORIES = listOf("All", "Installed", "Sans Serif", "Serif", "Display", "Handwriting", "Monospace", "Device")
 
     val BUNDLED: List<FontEntry> = listOf(
+        FontEntry(DEFAULT_FONT_ID, DEFAULT_FONT_NAME, "Sans Serif", Source.BUNDLED, assetPath = "fonts/roboto_flex.ttf", popularity = 0),
         FontEntry("asset:fonts/inter.ttf", "Inter", "Sans Serif", Source.BUNDLED, assetPath = "fonts/inter.ttf", popularity = 1),
         FontEntry("asset:fonts/poppins.ttf", "Poppins", "Sans Serif", Source.BUNDLED, assetPath = "fonts/poppins.ttf", popularity = 2),
         FontEntry("asset:fonts/plus_jakarta_sans.ttf", "Plus Jakarta Sans", "Sans Serif", Source.BUNDLED, assetPath = "fonts/plus_jakarta_sans.ttf", popularity = 3),
@@ -477,9 +487,74 @@ object Fonts {
         }
     }
 
+    private val COMPOSE_WEIGHTS = listOf(
+        FontWeight.Light to 300,
+        FontWeight.Normal to 400,
+        FontWeight.Medium to 500,
+        FontWeight.SemiBold to 600,
+        FontWeight.Bold to 700,
+        FontWeight.ExtraBold to 800,
+    )
+
+    /** Builds a multi-weight Compose FontFamily so variable fonts like Roboto Flex render crisp weights across M3 Expressive typography. */
+    fun composeFontFamily(c: Context): FontFamily? {
+        val app = c.applicationContext
+        val p = Custom.prefs(app)
+        val choice = p.getString("ub_font", DEFAULT_FONT_ID) ?: DEFAULT_FONT_ID
+        if (choice == "System") return null
+        val fileName = p.getString("ub_font_file", null).orEmpty()
+
+        return when {
+            choice.startsWith("asset:") -> {
+                val assetPath = choice.removePrefix("asset:")
+                runCatching {
+                    FontFamily(
+                        COMPOSE_WEIGHTS.map { (weight, wVal) ->
+                            ComposeFont(
+                                path = assetPath,
+                                assetManager = app.assets,
+                                weight = weight,
+                                style = ComposeFontStyle.Normal,
+                                variationSettings = FontVariation.Settings(FontVariation.weight(wVal)),
+                            )
+                        }
+                    )
+                }.getOrElse { Custom.typeface(app)?.let { FontFamily(it) } }
+            }
+            choice.startsWith("device:") || choice.startsWith("downloaded:") || choice == "Custom" -> {
+                val file = when {
+                    choice.startsWith("device:") -> File(choice.removePrefix("device:"))
+                    choice.startsWith("downloaded:") -> {
+                        val slugKey = choice.removePrefix("downloaded:")
+                        if (fileName.isNotEmpty()) File(app.filesDir, fileName)
+                        else File(downloadedDir(app), "$slugKey.ttf")
+                    }
+                    else -> if (fileName.isNotEmpty()) File(app.filesDir, fileName) else null
+                }
+                if (file != null && file.isFile) {
+                    runCatching {
+                        FontFamily(
+                            COMPOSE_WEIGHTS.map { (weight, wVal) ->
+                                ComposeFont(
+                                    file = file,
+                                    weight = weight,
+                                    style = ComposeFontStyle.Normal,
+                                    variationSettings = FontVariation.Settings(FontVariation.weight(wVal)),
+                                )
+                            }
+                        )
+                    }.getOrElse { Custom.typeface(app)?.let { FontFamily(it) } }
+                } else {
+                    Custom.typeface(app)?.let { FontFamily(it) }
+                }
+            }
+            else -> Custom.typeface(app)?.let { FontFamily(it) }
+        }
+    }
+
     fun activeDisplayName(c: Context): String {
         val p = Custom.prefs(c)
-        val choice = p.getString("ub_font", "System") ?: "System"
+        val choice = p.getString("ub_font", DEFAULT_FONT_ID) ?: DEFAULT_FONT_ID
         if (choice == "System") return "System default"
         p.getString("ub_font_name", null)?.takeIf { it.isNotBlank() }?.let { return it }
         BUNDLED.firstOrNull { it.id == choice }?.let { return it.name }

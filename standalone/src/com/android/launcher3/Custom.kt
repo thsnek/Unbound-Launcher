@@ -115,7 +115,7 @@ object Custom {
     @Volatile private var cachedFontKey: String? = null
     @Volatile private var cachedTypeface: Typeface? = null
 
-    @JvmStatic fun fontChoice(c: Context): String = prefs(c).getString("ub_font", "System") ?: "System"
+    @JvmStatic fun fontChoice(c: Context): String = prefs(c).getString("ub_font", Fonts.DEFAULT_FONT_ID) ?: Fonts.DEFAULT_FONT_ID
     @JvmStatic fun customFontName(c: Context): String? = prefs(c).getString("ub_font_name", null)
     @JvmStatic fun hasCustomFont(c: Context): Boolean {
         val file = prefs(c).getString("ub_font_file", null) ?: return false
@@ -129,7 +129,7 @@ object Custom {
 
     @JvmStatic fun typeface(c: Context): Typeface? {
         val p = prefs(c)
-        val choice = p.getString("ub_font", "System") ?: "System"
+        val choice = p.getString("ub_font", Fonts.DEFAULT_FONT_ID) ?: Fonts.DEFAULT_FONT_ID
         if (choice == "System") return null
         val fileName = p.getString("ub_font_file", null).orEmpty()
         val cacheKey = "$choice:$fileName"
@@ -140,11 +140,16 @@ object Custom {
         return tf
     }
 
+    private fun styledTypeface(base: Typeface, existing: Typeface?): Typeface {
+        val weight = existing?.weight?.takeIf { it in 100..900 } ?: 400
+        val italic = existing?.isItalic ?: false
+        return runCatching { Typeface.create(base, weight, italic) }.getOrElse { base }
+    }
+
     @JvmStatic fun applyTypeface(view: android.widget.TextView?) {
         if (view == null) return
         val tf = typeface(view.context) ?: return
-        val style = view.typeface?.style ?: Typeface.NORMAL
-        view.setTypeface(tf, style)
+        view.typeface = styledTypeface(tf, view.typeface)
     }
 
     @JvmStatic fun applyTypefaceTree(root: android.view.View?) {
@@ -152,8 +157,7 @@ object Custom {
         val tf = typeface(root.context) ?: return
         fun walk(v: android.view.View) {
             if (v is android.widget.TextView) {
-                val style = v.typeface?.style ?: Typeface.NORMAL
-                v.setTypeface(tf, style)
+                v.typeface = styledTypeface(tf, v.typeface)
             } else if (v is android.view.ViewGroup) {
                 for (i in 0 until v.childCount) walk(v.getChildAt(i))
             }

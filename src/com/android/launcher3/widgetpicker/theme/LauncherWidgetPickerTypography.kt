@@ -19,8 +19,7 @@ package com.android.launcher3.widgetpicker.theme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
-import com.android.launcher3.Custom
+import com.android.launcher3.Fonts
 import com.android.launcher3.R
 import com.android.launcher3.util.compose.textStyleFromResource
 import com.android.launcher3.widgetpicker.ui.theme.WidgetPickerTextStyles
@@ -31,7 +30,7 @@ import com.android.launcher3.widgetpicker.ui.theme.WidgetPickerTextStyles
  */
 @Composable
 fun launcherWidgetPickerTextStyles(): WidgetPickerTextStyles {
-    val customFamily = Custom.typeface(LocalContext.current)?.let { FontFamily(it) }
+    val customFamily = Fonts.composeFontFamily(LocalContext.current)
     @Composable
     fun styled(resId: Int): TextStyle {
         val base = textStyleFromResource(resId)
