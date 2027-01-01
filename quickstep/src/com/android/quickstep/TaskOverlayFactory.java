@@ -16,9 +16,7 @@
 
 package com.android.quickstep;
 
-import static com.android.launcher3.Flags.enableRefactorTaskThumbnail;
-import static com.android.quickstep.views.OverviewActionsView.DISABLED_NO_THUMBNAIL;
-import static com.android.quickstep.views.OverviewActionsView.DISABLED_ROTATED;
+import static com.android.quickstep.views.RecentsViewContainer.containerFromContext;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
@@ -34,15 +32,13 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 
-import com.android.launcher3.BaseActivity;
 import com.android.launcher3.R;
 import com.android.launcher3.model.data.ItemInfo;
 import com.android.launcher3.model.data.WorkspaceItemInfo;
 import com.android.launcher3.popup.SystemShortcut;
-import com.android.launcher3.util.ResourceBasedOverride;
 import com.android.launcher3.views.ActivityContext;
 import com.android.launcher3.views.Snackbar;
-import com.android.quickstep.task.util.TaskOverlayHelper;
+import com.android.quickstep.recents.domain.usecase.ThumbnailPosition;
 import com.android.quickstep.util.RecentsOrientedState;
 import com.android.quickstep.views.DesktopTaskView;
 import com.android.quickstep.views.GroupedTaskView;
@@ -52,34 +48,49 @@ import com.android.quickstep.views.RecentsViewContainer;
 import com.android.quickstep.views.TaskContainer;
 import com.android.quickstep.views.TaskView;
 import com.android.systemui.shared.recents.model.Task;
+import com.android.systemui.shared.recents.model.ThumbnailData;
 
 import java.util.ArrayList;
 import java.util.List;
 
+import javax.inject.Inject;
+
 /**
  * Factory class to create and add an overlays on the TaskView
  */
-public class TaskOverlayFactory implements ResourceBasedOverride {
+public class TaskOverlayFactory {
+    @Inject
+    public TaskOverlayFactory(List<TaskShortcutFactory> perTaskShortcutFactories) {
+        mPerTaskShortcutFactories = perTaskShortcutFactories;
+    }
 
-    public static List<SystemShortcut> getEnabledShortcuts(TaskView taskView,
-            TaskContainer taskContainer) {
+    private final List<TaskShortcutFactory> mPerTaskShortcutFactories;
+
+    /**
+     * Returns menu options associated with TaskContainer.
+     */
+    public List<SystemShortcut> getEnabledShortcuts(TaskView taskView,
+            @Nullable TaskContainer taskContainer) {
+        final RecentsViewContainer container = containerFromContext(taskView.getContext());
         final ArrayList<SystemShortcut> shortcuts = new ArrayList<>();
-        final RecentsViewContainer container =
-                RecentsViewContainer.containerFromContext(taskView.getContext());
-        for (TaskShortcutFactory menuOption : MENU_OPTIONS) {
-            if (taskView instanceof GroupedTaskView && !menuOption.showForGroupedTask()) {
-                continue;
-            }
-            if (taskView instanceof DesktopTaskView && !menuOption.showForDesktopTask()) {
-                continue;
-            }
+        if (taskContainer != null) {
+            for (TaskShortcutFactory menuOption : mPerTaskShortcutFactories) {
+                if (taskView instanceof GroupedTaskView && !menuOption.showForGroupedTask()) {
+                    continue;
+                }
+                if (taskView instanceof DesktopTaskView && !menuOption.showForDesktopTask()) {
+                    continue;
+                }
 
-            List<SystemShortcut> menuShortcuts = menuOption.getShortcuts(container, taskContainer);
-            if (menuShortcuts == null) {
-                continue;
+                List<SystemShortcut> menuShortcuts = menuOption.getShortcuts(container,
+                        taskContainer);
+                if (menuShortcuts == null) {
+                    continue;
+                }
+                shortcuts.addAll(menuShortcuts);
             }
-            shortcuts.addAll(menuShortcuts);
         }
+        shortcuts.addAll(TaskViewShortFactory.Companion.getEnabledShortcuts(taskView));
         return shortcuts;
     }
 
@@ -108,21 +119,6 @@ public class TaskOverlayFactory implements ResourceBasedOverride {
      */
     public void clearAllActiveState() { }
 
-    /** Note that these will be shown in order from top to bottom, if available for the task. */
-    private static final TaskShortcutFactory[] MENU_OPTIONS = new TaskShortcutFactory[]{
-            TaskShortcutFactory.APP_INFO,
-            TaskShortcutFactory.SPLIT_SELECT,
-            TaskShortcutFactory.PIN,
-            TaskShortcutFactory.INSTALL,
-            TaskShortcutFactory.FREE_FORM,
-            DesktopSystemShortcut.Companion.createFactory(),
-            ExternalDisplaySystemShortcut.Companion.createFactory(),
-            TaskShortcutFactory.WELLBEING,
-            TaskShortcutFactory.SAVE_APP_PAIR,
-            TaskShortcutFactory.SCREENSHOT,
-            TaskShortcutFactory.MODAL
-    };
-
     /**
      * Overlay on each task handling Overview Action Buttons.
      */
@@ -133,51 +129,51 @@ public class TaskOverlayFactory implements ResourceBasedOverride {
 
         private T mActionsView;
         protected ImageActionsApi mImageApi;
-        protected TaskOverlayHelper mHelper;
+        private ThumbnailData mThumbnailData = null;
+
+        private OverlayUICallbacksImpl mOverlayUICallbacks;
 
         protected TaskOverlay(TaskContainer taskContainer) {
             mApplicationContext = taskContainer.getTaskView().getContext().getApplicationContext();
             mTaskContainer = taskContainer;
-            if (enableRefactorTaskThumbnail()) {
-                mHelper = new TaskOverlayHelper(mTaskContainer.getTask(), this);
-            }
             mImageApi = new ImageActionsApi(mApplicationContext, this::getThumbnail);
         }
 
-        /**
-         * Initialize the overlay when a Task is bound to the TaskView.
-         */
-        public void init() {
-            if (enableRefactorTaskThumbnail()) {
-                mHelper.init();
-            }
-        }
-
-        /**
-         * Destroy the overlay when the TaskView is recycled.
-         */
-        public void destroy() {
-            if (enableRefactorTaskThumbnail()) {
-                mHelper.destroy();
-            }
+        public void setThumbnailState(@Nullable ThumbnailData thumbnailData) {
+            mThumbnailData = thumbnailData;
         }
 
         protected @Nullable Bitmap getThumbnail() {
-            return enableRefactorTaskThumbnail() ? mHelper.getEnabledState().getThumbnail()
-                    : mTaskContainer.getThumbnailViewDeprecated().getThumbnail();
+            return mThumbnailData == null ? null : mThumbnailData.getThumbnail();
+        }
+        /**
+         * Returns whether the snapshot is real. If the device is locked for the user of the task,
+         * the snapshot used will be an app-theme generated snapshot instead of a real snapshot.
+         */
+        protected boolean isRealSnapshot() {
+            if (mThumbnailData == null) return false;
+
+            return mThumbnailData.isRealSnapshot && !mTaskContainer.getTask().isLocked;
         }
 
-        protected boolean isRealSnapshot() {
-            return enableRefactorTaskThumbnail() ? mHelper.getEnabledState().isRealSnapshot()
-                    : mTaskContainer.getThumbnailViewDeprecated().isRealSnapshot();
+        /**
+         * Returns whether the snapshot is rotated compared to the current task orientation.
+         */
+        public boolean isThumbnailRotationDifferentFromTask() {
+            ThumbnailPosition thumbnailPosition = mTaskContainer.getThumbnailPosition();
+            return thumbnailPosition != null && thumbnailPosition.isRotated();
         }
 
         protected T getActionsView() {
             if (mActionsView == null) {
-                mActionsView = (T) RecentsViewContainer.containerFromContext(
+                mActionsView = (T) containerFromContext(
                         mTaskContainer.getTaskView().getContext()).getActionsView();
             }
             return mActionsView;
+        }
+
+        public TaskContainer getTaskContainer() {
+            return mTaskContainer;
         }
 
         public TaskView getTaskView() {
@@ -193,11 +189,9 @@ public class TaskOverlayFactory implements ResourceBasedOverride {
          */
         public void initOverlay(Task task, @Nullable Bitmap thumbnail, Matrix matrix,
                 boolean rotated) {
-            getActionsView().updateDisabledFlags(DISABLED_NO_THUMBNAIL, thumbnail == null);
-
             if (thumbnail != null) {
-                getActionsView().updateDisabledFlags(DISABLED_ROTATED, rotated);
-                getActionsView().setCallbacks(new OverlayUICallbacksImpl(isRealSnapshot(), task));
+                mOverlayUICallbacks = new OverlayUICallbacksImpl(isRealSnapshot(), task);
+                getActionsView().setCallbacks(mOverlayUICallbacks);
             }
         }
 
@@ -212,7 +206,7 @@ public class TaskOverlayFactory implements ResourceBasedOverride {
             // Task has already been dismissed
             if (recentsView == null) return;
             recentsView.switchToScreenshot(
-                    () -> recentsView.finishRecentsAnimation(true /* toRecents */,
+                    () -> recentsView.finishRecentsAnimation(true /* toHome */,
                             false /* shouldPip */, callback));
         }
 
@@ -233,7 +227,7 @@ public class TaskOverlayFactory implements ResourceBasedOverride {
             RecentsView overviewPanel = mTaskContainer.getTaskView().getRecentsView();
             // Task has already been dismissed
             if (overviewPanel == null) return;
-            overviewPanel.initiateSplitSelect(mTaskContainer.getTaskView());
+            overviewPanel.initiateSplitSelect(mTaskContainer);
         }
 
         protected void saveAppPair() {
@@ -246,6 +240,7 @@ public class TaskOverlayFactory implements ResourceBasedOverride {
          * Called when the overlay is no longer used.
          */
         public void reset() {
+            setThumbnailState(null);
         }
 
         /**
@@ -253,6 +248,11 @@ public class TaskOverlayFactory implements ResourceBasedOverride {
          */
         public void resetModalVisuals() {
         }
+
+        /**
+         * Called when Recents wants to reset the share UI in Overview.
+         */
+        public void resetShareUI() {}
 
         /**
          * Gets the modal state system shortcut.
@@ -273,6 +273,9 @@ public class TaskOverlayFactory implements ResourceBasedOverride {
          */
         public SystemShortcut getScreenshotShortcut(RecentsViewContainer container,
                 ItemInfo iteminfo, View originalView) {
+            if (mOverlayUICallbacks == null) {
+                return null;
+            }
             return new ScreenshotSystemShortcut(container, iteminfo, originalView);
         }
 
@@ -315,16 +318,19 @@ public class TaskOverlayFactory implements ResourceBasedOverride {
             // inverse tells us where the view would be in the bitmaps coordinates. The insets are
             // the difference between the bitmap bounds and the projected view bounds.
             Matrix boundsToBitmapSpace = new Matrix();
-            Matrix thumbnailMatrix = enableRefactorTaskThumbnail()
-                    ? mHelper.getThumbnailMatrix()
-                    : mTaskContainer.getThumbnailViewDeprecated().getThumbnailMatrix();
+            Matrix thumbnailMatrix;
+            if (mTaskContainer.getThumbnailPosition() != null) {
+                thumbnailMatrix = mTaskContainer.getThumbnailPosition().getMatrix();
+            } else {
+                thumbnailMatrix = Matrix.IDENTITY_MATRIX;
+            }
             thumbnailMatrix.invert(boundsToBitmapSpace);
             RectF boundsInBitmapSpace = new RectF();
             boundsToBitmapSpace.mapRect(boundsInBitmapSpace, viewRect);
 
-            RecentsViewContainer container = RecentsViewContainer.containerFromContext(
+            RecentsViewContainer container = containerFromContext(
                     getTaskView().getContext());
-            int bottomInset = container.getDeviceProfile().isTablet
+            int bottomInset = container.getDeviceProfile().getDeviceProperties().isLargeScreen()
                     ? Math.round(bitmapRect.bottom - boundsInBitmapSpace.bottom) : 0;
             return Insets.of(0, 0, 0, bottomInset);
         }
@@ -343,33 +349,32 @@ public class TaskOverlayFactory implements ResourceBasedOverride {
                     : mTaskContainer.getTaskView().getContext().getString(
                             R.string.blocked_by_policy);
 
-            Snackbar.show(BaseActivity.fromContext(
+            Snackbar.show(containerFromContext(
                     mTaskContainer.getTaskView().getContext()), message, null);
         }
 
         /** Called when the snapshot has updated its full screen drawing parameters. */
         public void setFullscreenParams(FullscreenDrawParams fullscreenParams) {}
 
-        /** Sets visibility for the overlay associated elements. */
-        public void setVisibility(int visibility) {}
+        /** Returns the suggest view if it exists. */
+        public @Nullable View getSuggestView() {
+            return null;
+        }
 
         /** See {@link View#addChildrenForAccessibility(ArrayList)} */
         public void addChildForAccessibility(ArrayList<View> outChildren) {}
 
         private class ScreenshotSystemShortcut extends SystemShortcut {
 
-            private final RecentsViewContainer mContainer;
-
             ScreenshotSystemShortcut(RecentsViewContainer container, ItemInfo itemInfo,
                     View originalView) {
                 super(R.drawable.ic_screenshot, R.string.action_screenshot, container, itemInfo,
                         originalView);
-                mContainer = container;
             }
 
             @Override
             public void onClick(View view) {
-                saveScreenshot(mTaskContainer.getTaskView().getFirstTask());
+                mOverlayUICallbacks.onScreenshot();
                 dismissTaskMenuView();
             }
         }

@@ -19,11 +19,13 @@ import static android.view.View.INVISIBLE;
 import static android.view.View.VISIBLE;
 
 import static com.android.launcher3.Utilities.mapRange;
+import static com.android.launcher3.taskbar.TaskbarAutohideSuspendController.FLAG_AUTOHIDE_SUSPEND_BUBBLES;
 import static com.android.launcher3.taskbar.TaskbarPinningController.PINNING_PERSISTENT;
 import static com.android.launcher3.taskbar.TaskbarPinningController.PINNING_TRANSIENT;
 
 import android.animation.Animator;
 import android.animation.AnimatorSet;
+import android.annotation.SuppressLint;
 import android.content.res.Resources;
 import android.graphics.Point;
 import android.graphics.PointF;
@@ -33,32 +35,35 @@ import android.util.Log;
 import android.util.TypedValue;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.android.app.animation.Interpolators;
-import com.android.launcher3.DeviceProfile;
 import com.android.launcher3.R;
 import com.android.launcher3.anim.AnimatedFloat;
 import com.android.launcher3.anim.RoundedRectRevealOutlineProvider;
+import com.android.launcher3.deviceprofile.TaskbarProfile;
 import com.android.launcher3.taskbar.TaskbarActivityContext;
+import com.android.launcher3.taskbar.TaskbarAutohideSuspendController;
 import com.android.launcher3.taskbar.TaskbarControllers;
 import com.android.launcher3.taskbar.TaskbarInsetsController;
 import com.android.launcher3.taskbar.TaskbarSharedState;
 import com.android.launcher3.taskbar.TaskbarStashController;
+import com.android.launcher3.taskbar.TaskbarUiState;
 import com.android.launcher3.taskbar.bubbles.animation.BubbleBarViewAnimator;
 import com.android.launcher3.taskbar.bubbles.flyout.BubbleBarFlyoutController;
 import com.android.launcher3.taskbar.bubbles.flyout.BubbleBarFlyoutPositioner;
 import com.android.launcher3.taskbar.bubbles.flyout.FlyoutCallbacks;
 import com.android.launcher3.taskbar.bubbles.stashing.BubbleStashController;
-import com.android.launcher3.util.DisplayController;
 import com.android.launcher3.util.MultiPropertyFactory;
 import com.android.launcher3.util.MultiValueAlpha;
 import com.android.quickstep.SystemUiProxy;
 import com.android.wm.shell.Flags;
 import com.android.wm.shell.shared.bubbles.BubbleBarLocation;
+import com.android.wm.shell.shared.bubbles.logging.BubbleLog;
 
 import java.io.PrintWriter;
 import java.util.List;
@@ -85,6 +90,8 @@ public class BubbleBarViewController {
     private final BubbleBarView mBarView;
     private int mIconSize;
     private int mBubbleBarPadding;
+    private int mExpandedSpacing;
+    private int mBackgroundMargin;
     private final int mDragElevation;
 
     // Initialized in init.
@@ -93,6 +100,7 @@ public class BubbleBarViewController {
     private BubbleDragController mBubbleDragController;
     private TaskbarStashController mTaskbarStashController;
     private TaskbarInsetsController mTaskbarInsetsController;
+    private TaskbarAutohideSuspendController mTaskbarAutohideSuspendController;
     private TaskbarViewPropertiesProvider mTaskbarViewPropertiesProvider;
     private View.OnClickListener mBubbleClickListener;
     private BubbleView.Controller mBubbleViewController;
@@ -117,12 +125,27 @@ public class BubbleBarViewController {
         updateTranslationY();
         setBubbleBarScaleAndPadding(pinningProgress);
     });
+    private final TaskbarUiState mTaskbarUiState;
+    private final Rect mTempRect = new Rect();
+    private final View.OnLayoutChangeListener mBubbleBarViewOnLayoutChangeListener =
+            new View.OnLayoutChangeListener() {
+                @Override
+                public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                        int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                    v.getBoundsOnScreen(mTempRect);
+                    if (mTaskbarUiState != null) {
+                        mTaskbarUiState.setBubbleBarRect(mTempRect);
+                        mTaskbarUiState.setIsBubbleBarViewVisible(v.getVisibility() == VISIBLE);
+                    }
+                }
+            };
 
     // Modified when swipe up is happening on the bubble bar or task bar.
     private float mBubbleBarSwipeUpTranslationY;
     // Modified when bubble bar is springing back into the stash handle.
     private float mBubbleBarStashTranslationY;
-
+    // Minimum distance between the BubbleBar and the taskbar
+    private final int mBubbleBarTaskbarMinDistance;
     // Whether the bar is hidden for a sysui state.
     private boolean mHiddenForSysui;
     // Whether the bar is hidden because there are no bubbles.
@@ -130,48 +153,84 @@ public class BubbleBarViewController {
     // Whether the bar is hidden when stashed
     private boolean mHiddenForStashed;
     private boolean mShouldShowEducation;
-
+    private boolean mIsSysUiLocked = false;
     public boolean mOverflowAdded;
+    // While a drag actions happens, bubble bar should be unstashed to show as a target, this
+    // indicates if stash state should be applied after the drag action is complete.
+    private Boolean mStashedBeforeDropTarget = null;
+
+    /** This field is used solely to track the bubble bar location prior to the start of the drag */
+    private @Nullable BubbleBarLocation mBubbleBarDragLocation;
 
     private BubbleBarViewAnimator mBubbleBarViewAnimator;
     private final FrameLayout mBubbleBarContainer;
     private BubbleBarFlyoutController mBubbleBarFlyoutController;
+    private DragToBubbleController mDragToBubbleController;
     private TaskbarSharedState mTaskbarSharedState;
+    private Animator mTaskbarAlphaAnimator;
     private final TimeSource mTimeSource = System::currentTimeMillis;
     private final int mTaskbarTranslationDelta;
 
     @Nullable
     private BubbleBarBoundsChangeListener mBoundsChangeListener;
+    @Nullable
+    private TaskbarControllers mTaskbarControllers;
 
-    public BubbleBarViewController(TaskbarActivityContext activity, BubbleBarView barView,
+    public BubbleBarViewController(TaskbarActivityContext activity, TaskbarUiState taskbarUiState,
+            BubbleBarView barView,
             FrameLayout bubbleBarContainer) {
         mActivity = activity;
+        mTaskbarUiState = taskbarUiState;
         mBarView = barView;
+        mBarView.setTaskbarUiState(taskbarUiState);
+        mBarView.setOnHierarchyChangeListener(new ViewGroup.OnHierarchyChangeListener() {
+            @Override
+            public void onChildViewAdded(View view, View view1) {
+                onChildViewCountChanged();
+            }
+
+            @Override
+            public void onChildViewRemoved(View view, View view1) {
+                onChildViewCountChanged();
+            }
+
+            private void onChildViewCountChanged() {
+                taskbarUiState.setHasBubbles(mBarView.getBubbleChildCount() > 0);
+            }
+        });
+        mBarView.addOnLayoutChangeListener(mBubbleBarViewOnLayoutChangeListener);
+        mBarView.getBoundsOnScreen(mTempRect);
+        mTaskbarUiState.setBubbleBarRect(mTempRect);
+        mTaskbarUiState.setIsBubbleBarViewVisible(mBarView.getVisibility() == VISIBLE);
         mBubbleBarContainer = bubbleBarContainer;
         mSystemUiProxy = SystemUiProxy.INSTANCE.get(mActivity);
         mBubbleBarAlpha = new MultiValueAlpha(mBarView, 1 /* num alpha channels */);
-        mIconSize = activity.getResources().getDimensionPixelSize(
-                R.dimen.bubblebar_icon_size);
-        mDragElevation = activity.getResources().getDimensionPixelSize(
-                R.dimen.bubblebar_drag_elevation);
+        Resources res = activity.getResources();
+        mIconSize = res.getDimensionPixelSize(R.dimen.bubblebar_icon_size);
+        mBubbleBarTaskbarMinDistance = res.getDimensionPixelSize(
+                R.dimen.bubblebar_transient_taskbar_min_distance);
+        mDragElevation = res.getDimensionPixelSize(R.dimen.dragged_bubble_elevation);
         mTaskbarTranslationDelta = getBubbleBarTranslationDeltaForTaskbar(activity);
     }
 
     /** Initializes controller. */
     public void init(TaskbarControllers controllers, BubbleControllers bubbleControllers,
             TaskbarViewPropertiesProvider taskbarViewPropertiesProvider) {
+        mTaskbarControllers = controllers;
         mTaskbarSharedState = controllers.getSharedState();
         mBubbleStashController = bubbleControllers.bubbleStashController;
         mBubbleBarController = bubbleControllers.bubbleBarController;
         mBubbleDragController = bubbleControllers.bubbleDragController;
+        mDragToBubbleController = bubbleControllers.dragToBubbleController;
         mTaskbarStashController = controllers.taskbarStashController;
         mTaskbarInsetsController = controllers.taskbarInsetsController;
+        mTaskbarAutohideSuspendController = controllers.taskbarAutohideSuspendController;
         mBubbleBarFlyoutController = new BubbleBarFlyoutController(
                 mBubbleBarContainer, createFlyoutPositioner(), createFlyoutCallbacks());
         mBubbleBarViewAnimator = new BubbleBarViewAnimator(
                 mBarView, mBubbleStashController, mBubbleBarFlyoutController,
                 createBubbleBarParentViewController(), mBubbleBarController::showExpandedView,
-                () -> setHiddenForBubbles(false));
+                () -> setHiddenForBubbles(false), this::onBubbleAnimationEnded);
         mTaskbarViewPropertiesProvider = taskbarViewPropertiesProvider;
         onBubbleBarConfigurationChanged(/* animate= */ false);
         mActivity.addOnDeviceProfileChangeListener(
@@ -180,8 +239,10 @@ public class BubbleBarViewController {
         mBubbleClickListener = v -> onBubbleClicked((BubbleView) v);
         mBubbleDragController.setupBubbleBarView(mBarView);
         mOverflowBubble = bubbleControllers.bubbleCreator.createOverflow(mBarView);
-        if (!Flags.enableOptionalBubbleOverflow()) {
-            showOverflow(true);
+        if (!mBubbleStashController.isTransientTaskBar()) {
+            // TODO(b/380274085) for transient taskbar mode, the click is also handled by the input
+            //  consumer. This check can be removed once b/380274085 is fixed.
+            mBarView.setOnClickListener(v -> animateExpanded(!mBarView.isExpanded()));
         }
         mBarView.addOnLayoutChangeListener(
                 (v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
@@ -190,14 +251,19 @@ public class BubbleBarViewController {
                         mBoundsChangeListener.onBoundsChanged();
                     }
                 });
-        float pinningValue = DisplayController.isTransientTaskbar(mActivity)
+        float pinningValue = mActivity.isTransientTaskbar()
                 ? PINNING_TRANSIENT
                 : PINNING_PERSISTENT;
         mBubbleBarPinning.updateValue(pinningValue);
         mBarView.setController(new BubbleBarView.Controller() {
             @Override
             public float getBubbleBarTranslationY() {
-                return mBubbleStashController.getBubbleBarTranslationY();
+                if (mBubbleStashController.isInAppDisplayAnimationInProgress()) {
+                    // if animation is in progress we would like to get the target translation value
+                    return mBubbleStashController.getTargetTranslationYForState();
+                } else {
+                    return mBubbleStashController.getBubbleBarTranslationY();
+                }
             }
 
             @Override
@@ -209,7 +275,7 @@ public class BubbleBarViewController {
 
             @Override
             public void expandBubbleBar() {
-                BubbleBarViewController.this.setExpanded(
+                BubbleBarViewController.this.animateExpanded(
                         /* isExpanded= */ true, /* maybeShowEdu*/ true);
             }
 
@@ -228,6 +294,20 @@ public class BubbleBarViewController {
             public void setIsDragging(boolean dragging) {
                 mBubbleBarContainer.setElevation(dragging ? mDragElevation : 0);
             }
+
+            @Override
+            public void onBubbleBarExpandedStateChanged(boolean expanded) {
+                ensureTaskbarWindowVisibilityForBubbles(expanded);
+                if (expanded && !mTaskbarStashController.isStashed()) {
+                    mTaskbarStashController.updateAndAnimateTransientTaskbar(true /* stash */,
+                            false /* shouldBubblesFollow */);
+                }
+            }
+
+            @Override
+            public void onMarginUpdated() {
+                mBubbleStashController.updateHandleBounds();
+            }
         });
 
         mBubbleViewController = new BubbleView.Controller() {
@@ -245,6 +325,13 @@ public class BubbleBarViewController {
             }
 
             @Override
+            public void expand(BubbleView bubble) {
+                if (bubble.getBubble() != null) {
+                    mBubbleBarController.showAndSelectBubble(bubble.getBubble());
+                }
+            }
+
+            @Override
             public void collapse() {
                 collapseBubbleBar();
             }
@@ -255,6 +342,25 @@ public class BubbleBarViewController {
                 mBubbleBarController.updateBubbleBarLocation(location, source);
             }
         };
+
+        if (!Flags.enableOptionalBubbleOverflow()) {
+            // This should be called after mBubbleViewController is initialized
+            showOverflow(true);
+        }
+    }
+
+    /**
+     * Called when initial state from shell is applied and the initial state added bubbles.
+     */
+    public void onInitialBubblesAdded() {
+        // Default taskbar window size includes bubble bar size if bubbles are present.
+        // Bubbles are now added, make sure the taskbar window accounts for them.
+        mActivity.setTaskbarWindowSize(mActivity.getDefaultTaskbarWindowSize());
+    }
+
+    /** Called when animations for new and updated bubbles ended. */
+    private void onBubbleAnimationEnded() {
+        ensureTaskbarWindowVisibilityForBubbles(isExpanded());
     }
 
     /** Returns animated float property responsible for pinning transition animation. */
@@ -267,7 +373,10 @@ public class BubbleBarViewController {
 
             @Override
             public boolean isOnLeft() {
-                return mBarView.getBubbleBarLocation().isOnLeft(mBarView.isLayoutRtl());
+                boolean shouldRevertLocation =
+                        mBarView.isShowingDropTarget() && isDropTargetLocationDiffersFromOriginal();
+                boolean isOnLeft = mBarView.getBubbleBarLocation().isOnLeft(mBarView.isLayoutRtl());
+                return shouldRevertLocation != isOnLeft;
             }
 
             @Override
@@ -312,6 +421,11 @@ public class BubbleBarViewController {
             public float getDistanceToRevealTriangle() {
                 return getDistanceToCollapsedPosition().y - mBarView.getPointerSize();
             }
+
+            @Override
+            public int getHorizontalMargin() {
+                return BubbleBarViewController.this.getHorizontalMargin();
+            }
         };
     }
 
@@ -320,7 +434,7 @@ public class BubbleBarViewController {
             @Override
             public void flyoutClicked() {
                 interruptAnimationForTouch();
-                setExpanded(/* isExpanded= */ true, /* maybeShowEdu*/ true);
+                animateExpanded(/* isExpanded= */ true, /* maybeShowEdu*/ true);
             }
         };
     }
@@ -332,6 +446,11 @@ public class BubbleBarViewController {
                 mActivity.setTaskbarWindowForAnimatingBubble();
             }
         };
+    }
+
+    /** Returns the overflow bubble. */
+    public BubbleBarOverflow getOverflowBubble() {
+        return mOverflowBubble;
     }
 
     private void onBubbleClicked(BubbleView bubbleView) {
@@ -358,7 +477,7 @@ public class BubbleBarViewController {
     }
 
     private void collapseBubbleBar() {
-        setExpanded(false);
+        animateExpanded(false);
         mBubbleStashController.stashBubbleBar();
     }
 
@@ -467,6 +586,7 @@ public class BubbleBarViewController {
         mBarView.setRelativePivot(x, y);
     }
 
+    // TODO (b/495910829) -- Fix up how bubble bar visibility is represented
     /**
      * Whether the bubble bar is visible or not.
      */
@@ -474,9 +594,21 @@ public class BubbleBarViewController {
         return mBarView.getVisibility() == VISIBLE;
     }
 
+    // TODO (b/495910829) -- Fix up how bubble bar visibility is represented
+    /** Returns whether the bubble bar container is visible. */
+    public boolean isBubbleBarContainerVisible() {
+        return mBubbleBarContainer.getVisibility() == VISIBLE;
+    }
+
+    // TODO (b/495910829) -- Fix up how bubble bar visibility is represented
+    /** Returns whether the bubble bar container is visible. */
+    public boolean isBubbleBarAndContainerVisible() {
+        return isBubbleBarVisible() && isBubbleBarContainerVisible();
+    }
+
     /** Whether the bubble bar has bubbles. */
     public boolean hasBubbles() {
-        return mBubbleBarController.getSelectedBubbleKey() != null;
+        return mBarView.getBubbleChildCount() > 0;
     }
 
     /**
@@ -517,6 +649,97 @@ public class BubbleBarViewController {
         mBarView.animateToBubbleBarLocation(bubbleBarLocation);
     }
 
+    /** Return animator for animating bubble bar in. */
+    public Animator animateBubbleBarLocationIn(BubbleBarLocation fromLocation,
+            BubbleBarLocation toLocation) {
+        return mBarView.animateToBubbleBarLocationIn(fromLocation, toLocation);
+    }
+
+    /** Return animator for animating bubble bar out. */
+    public Animator animateBubbleBarLocationOut(BubbleBarLocation toLocation) {
+        return mBarView.animateToBubbleBarLocationOut(toLocation);
+    }
+
+    /** Returns whether the Bubble Bar is currently displaying a drop target. */
+    public boolean isShowingDropTarget() {
+        return mBarView.isShowingDropTarget();
+    }
+
+    /** Tells bubble bar view if it should show the drop target. */
+    public void setShowingDropTarget(boolean showingDropTarget) {
+        mBarView.showDropTarget(showingDropTarget);
+    }
+
+    /**
+     * Called while a drag action is happening and the bubble bar drop target should be
+     * shown at a different location or hidden (e.g. user has dragged to a new bubble
+     * location or is no longer in a bubble drop zone). If the user has bubbles, the
+     * bubble bar shows a highlight, if the user has no bubbles a target is shown.
+     *
+     * @param bubbleBarLocation - the location to show the target at, or null if the user
+     * is not in a bubble drop zone and bubble targets should be hidden.
+     */
+    public void showBubbleBarDropTargetAt(@Nullable BubbleBarLocation bubbleBarLocation) {
+        setShowingDropTarget(bubbleBarLocation != null);
+        if (hasBubbles()) {
+            if (bubbleBarLocation == null) {
+                restoreBubbleBarStateBeforeDropTarget();
+            } else {
+                applyBubbleBarDropTargetLocationUpdate(bubbleBarLocation);
+            }
+        } else {
+            mDragToBubbleController.showShellBubbleBarDropTargetAt(bubbleBarLocation);
+        }
+    }
+
+    /** Applies bubble bar drop target location update. */
+    private void applyBubbleBarDropTargetLocationUpdate(
+            @NonNull BubbleBarLocation bubbleBarLocation) {
+        if (mStashedBeforeDropTarget == null) {
+            mStashedBeforeDropTarget = mBubbleStashController.isStashed();
+        }
+        mBubbleBarDragLocation = bubbleBarLocation;
+        if (mStashedBeforeDropTarget) {
+            mBubbleStashController.showBubbleBarAtLocation(
+                    /* fromLocation = */ getBubbleBarLocation(),
+                    /* toLocation = */  mBubbleBarDragLocation
+            );
+        } else if (isDropTargetLocationDiffersFromOriginal()) {
+            animateBubbleBarLocation(bubbleBarLocation);
+        }
+    }
+
+    /** Restores bubble bar state to its original before showing as a drop target. */
+    private void restoreBubbleBarStateBeforeDropTarget() {
+        if (mStashedBeforeDropTarget != null) {
+            if (mStashedBeforeDropTarget && mBubbleBarDragLocation != null) {
+                // bubble bar was stashed - stash to original location
+                mBubbleStashController.stashBubbleBarToLocation(
+                        /* fromLocation = */ mBubbleBarDragLocation,
+                        /* toLocation = */ getBubbleBarLocation()
+                );
+            } else if (isDropTargetLocationDiffersFromOriginal()) {
+                // bubble bar has bubbles and location was changed - return to the original
+                // location
+                animateBubbleBarLocation(getBubbleBarLocation());
+            }
+            mStashedBeforeDropTarget = null;
+            mBubbleBarDragLocation = null;
+        }
+    }
+
+    /**
+     * Returns {@code true} if location was updated after most recent
+     * {@link #showBubbleBarDropTargetAt}}.
+     */
+    private boolean isDropTargetLocationDiffersFromOriginal() {
+        boolean isRtl = mBarView.isLayoutRtl();
+        return BubbleBarLocation.isDifferentSides(
+                mBubbleBarDragLocation,
+                getBubbleBarLocation(),
+                isRtl);
+    }
+
     /**
      * The bounds of the bubble bar.
      */
@@ -534,7 +757,8 @@ public class BubbleBarViewController {
     public boolean isEventOverBubbleBar(MotionEvent event) {
         if (!isBubbleBarVisible()) return false;
         final Rect bounds = getBubbleBarBounds();
-        final int bubbleBarTopOnScreen = mBarView.getRestingTopPositionOnScreen();
+        final int bubbleBarTopOnScreen =
+                mActivity.getScreenSize().y - mBarView.getTopToScreenBottom();
         final float x = event.getX();
         return event.getRawY() >= bubbleBarTopOnScreen && x >= bounds.left && x <= bounds.right;
     }
@@ -581,7 +805,7 @@ public class BubbleBarViewController {
 
     /** Returns maximum height of the bubble bar with the flyout view. */
     public int getBubbleBarWithFlyoutMaximumHeight() {
-        if (!isBubbleBarVisible() && !isAnimatingNewBubble()) return 0;
+        if (!hasBubbles() && !isAnimatingNewBubble()) return 0;
         int bubbleBarTopOnHome = (int) (mBubbleStashController.getBubbleBarVerticalCenterForHome()
                 + mBarView.getBubbleBarCollapsedHeight() / 2 + mBarView.getArrowHeight());
         if (isAnimatingNewBubble()) {
@@ -609,8 +833,8 @@ public class BubbleBarViewController {
             if (hidden) {
                 mBarView.dismiss(() -> {
                     updateVisibilityForStateChange();
-                    mBarView.setExpanded(false);
-                    adjustTaskbarAndHotseatToBubbleBarState(/* isBubbleBarExpanded= */ false);
+                    mBarView.animateExpanded(false);
+                    adjustTaskbarToBubbleBarState(/* isBubbleBarExpanded= */ false);
                     mActivity.bubbleBarVisibilityChanged(/* isVisible= */ false);
                 });
             } else {
@@ -650,11 +874,78 @@ public class BubbleBarViewController {
     }
 
     private void updateVisibilityForStateChange() {
-        if (!mHiddenForSysui && !mHiddenForNoBubbles && !mHiddenForStashed) {
-            mBarView.setVisibility(VISIBLE);
-        } else {
+        boolean hiddenForStashedAndNotAnimating =
+                mHiddenForStashed && !mBubbleBarViewAnimator.isAnimating();
+        boolean viewHidden =
+                mHiddenForSysui || mHiddenForNoBubbles || hiddenForStashedAndNotAnimating;
+        BubbleLog.d(
+                "BubbleBarViewController.updateVisibilityForStateChange() viewHidden=%b"
+                    + " mHiddenForSysui=%b mHiddenForNoBubbles=%b"
+                    + " hiddenForStashedAndNotAnimating=%b",
+                viewHidden, mHiddenForSysui, mHiddenForNoBubbles, hiddenForStashedAndNotAnimating);
+        if (viewHidden) {
+            //TODO(b/404870188) this visibility change cause search view drag misbehavior
             mBarView.setVisibility(INVISIBLE);
+        } else {
+            mBarView.setVisibility(VISIBLE);
         }
+
+        if (Flags.fixBubbleNotificationShowingInLockScreen()) {
+            BubbleLog.d(
+                    "BubbleBarViewController.updateVisibilityForStateChange()  mHiddenForSysui=%b",
+                    mHiddenForSysui);
+            if (mHiddenForSysui) {
+                mBubbleBarContainer.setVisibility(INVISIBLE);
+            } else {
+                mBubbleBarContainer.setVisibility(VISIBLE);
+            }
+        }
+        if (Flags.fixBubbleInsetsWhenInvisible()) {
+            // If bubble visibility changes, the insets need to update
+            if (mTaskbarControllers != null) {
+                mTaskbarControllers.runAfterInit(() ->
+                        mTaskbarInsetsController.onTaskbarOrBubblebarWindowHeightOrInsetsChanged());
+            }
+        }
+    }
+
+    /**
+     * Returns the translation X of the transient taskbar according to the bubble bar location
+     * regardless of the current taskbar mode.
+     */
+    public int getTransientTaskbarTranslationXForBubbleBar(BubbleBarLocation location) {
+        int taskbarShift = 0;
+        if (!isBubbleBarVisible() || mTaskbarViewPropertiesProvider == null) return taskbarShift;
+        Rect taskbarViewBounds = mTaskbarViewPropertiesProvider.getTaskbarIconsBounds();
+        if (taskbarViewBounds.isEmpty()) return taskbarShift;
+        int actualDistance =
+                getDistanceBetweenTransientTaskbarAndBubbleBar(location, taskbarViewBounds);
+        if (actualDistance < mBubbleBarTaskbarMinDistance) {
+            taskbarShift = mBubbleBarTaskbarMinDistance - actualDistance;
+            if (!location.isOnLeft(mBarView.isLayoutRtl())) {
+                taskbarShift = -taskbarShift;
+            }
+        }
+        return taskbarShift;
+    }
+
+    private int getDistanceBetweenTransientTaskbarAndBubbleBar(BubbleBarLocation location,
+            Rect taskbarViewBounds) {
+        Resources res = mActivity.getResources();
+        TaskbarProfile transientDp = mActivity.getTransientTaskbarProfile();
+        int transientIconSize = getBubbleBarIconSizeFromDeviceProfile(res, transientDp);
+        int transientPadding = getBubbleBarPaddingFromDeviceProfile(res, transientDp);
+        int transientWidthWithMargin = (int) (mBarView.getCollapsedWidthForIconSizeAndPadding(
+                transientIconSize, transientPadding) + mBarView.getHorizontalMargin());
+        int distance;
+        if (location.isOnLeft(mBarView.isLayoutRtl())) {
+            distance = taskbarViewBounds.left - transientWidthWithMargin;
+        } else {
+            int displayWidth = res.getDisplayMetrics().widthPixels;
+            int bubbleBarLeft = displayWidth - transientWidthWithMargin;
+            distance = bubbleBarLeft - taskbarViewBounds.right;
+        }
+        return distance;
     }
 
     //
@@ -665,32 +956,43 @@ public class BubbleBarViewController {
     public void onBubbleBarConfigurationChanged(boolean animate) {
         int newIconSize;
         int newPadding;
+        int newExpandedSpacing;
+        int newBackgroundMargin;
         Resources res = mActivity.getResources();
         if (mBubbleStashController.isBubblesShowingOnHome()
                 || mBubbleStashController.isTransientTaskBar()) {
             newIconSize = getBubbleBarIconSizeFromDeviceProfile(res);
             newPadding = getBubbleBarPaddingFromDeviceProfile(res);
+            newExpandedSpacing = res.getDimensionPixelSize(R.dimen.bubblebar_expanded_icon_spacing);
+            newBackgroundMargin = 0;
         } else {
             // the bubble bar is shown inside the persistent task bar, use preset sizes
             newIconSize = res.getDimensionPixelSize(R.dimen.bubblebar_icon_size_persistent_taskbar);
             newPadding = res.getDimensionPixelSize(
                     R.dimen.bubblebar_icon_spacing_persistent_taskbar);
+            newExpandedSpacing = res.getDimensionPixelSize(
+                    R.dimen.bubblebar_expanded_icon_spacing_persistent_taskbar);
+            newBackgroundMargin = res.getDimensionPixelSize(
+                    R.dimen.bubblebar_background_margin_persistent_taskbar);
         }
-        updateBubbleBarIconSizeAndPadding(newIconSize, newPadding, animate);
+        updateBubbleBarDimensions(newIconSize, newPadding, newExpandedSpacing, newBackgroundMargin,
+                animate);
     }
 
     private int getBubbleBarIconSizeFromDeviceProfile(Resources res) {
-        return getBubbleBarIconSizeFromDeviceProfile(res, mActivity.getDeviceProfile());
+        return getBubbleBarIconSizeFromDeviceProfile(res,
+                mActivity.getDeviceProfile().getTaskbarProfile());
     }
 
-    private int getBubbleBarIconSizeFromDeviceProfile(Resources res, DeviceProfile deviceProfile) {
+    private static int getBubbleBarIconSizeFromDeviceProfile(Resources res,
+            TaskbarProfile deviceProfile) {
         DisplayMetrics dm = res.getDisplayMetrics();
         float smallIconSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP,
                 APP_ICON_SMALL_DP, dm);
         float mediumIconSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP,
                 APP_ICON_MEDIUM_DP, dm);
         float smallMediumThreshold = (smallIconSize + mediumIconSize) / 2f;
-        int taskbarIconSize = deviceProfile.taskbarIconSize;
+        int taskbarIconSize = deviceProfile.getIconSize();
         return taskbarIconSize <= smallMediumThreshold
                 ? res.getDimensionPixelSize(R.dimen.bubblebar_icon_size_small) :
                 res.getDimensionPixelSize(R.dimen.bubblebar_icon_size);
@@ -698,29 +1000,38 @@ public class BubbleBarViewController {
     }
 
     private int getBubbleBarPaddingFromDeviceProfile(Resources res) {
-        return getBubbleBarPaddingFromDeviceProfile(res, mActivity.getDeviceProfile());
+        return getBubbleBarPaddingFromDeviceProfile(res,
+                mActivity.getDeviceProfile().getTaskbarProfile());
     }
 
-    private int getBubbleBarPaddingFromDeviceProfile(Resources res, DeviceProfile deviceProfile) {
+    private static int getBubbleBarPaddingFromDeviceProfile(Resources res,
+            TaskbarProfile deviceProfile) {
         DisplayMetrics dm = res.getDisplayMetrics();
         float mediumIconSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP,
                 APP_ICON_MEDIUM_DP, dm);
         float largeIconSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP,
                 APP_ICON_LARGE_DP, dm);
         float mediumLargeThreshold = (mediumIconSize + largeIconSize) / 2f;
-        return deviceProfile.taskbarIconSize >= mediumLargeThreshold
+        return deviceProfile.getIconSize() >= mediumLargeThreshold
                 ? res.getDimensionPixelSize(R.dimen.bubblebar_icon_spacing_large) :
                 res.getDimensionPixelSize(R.dimen.bubblebar_icon_spacing);
     }
 
-    private void updateBubbleBarIconSizeAndPadding(int iconSize, int padding, boolean animate) {
-        if (mIconSize == iconSize && mBubbleBarPadding == padding) return;
+    private void updateBubbleBarDimensions(int iconSize, int padding, int expandedSpacing,
+            int backgroundMargin, boolean animate) {
+        if (mIconSize == iconSize && mBubbleBarPadding == padding
+                && mExpandedSpacing == expandedSpacing && mBackgroundMargin == backgroundMargin) {
+            return;
+        }
         mIconSize = iconSize;
         mBubbleBarPadding = padding;
+        mExpandedSpacing = expandedSpacing;
+        mBackgroundMargin = backgroundMargin;
         if (animate) {
-            mBarView.animateBubbleBarIconSize(iconSize, padding);
+            mBarView.animateBubbleBarDimensions(iconSize, padding, expandedSpacing,
+                    backgroundMargin);
         } else {
-            mBarView.setIconSizeAndPadding(iconSize, padding);
+            mBarView.setBubbleBarDimensions(iconSize, padding, expandedSpacing, backgroundMargin);
         }
     }
 
@@ -762,16 +1073,27 @@ public class BubbleBarViewController {
         int persistentIconSize = res.getDimensionPixelSize(
                 R.dimen.bubblebar_icon_size_persistent_taskbar);
         int transientIconSize = getBubbleBarIconSizeFromDeviceProfile(res,
-                mActivity.getTransientTaskbarDeviceProfile());
+                mActivity.getTransientTaskbarProfile());
         float pinningIconSize = mapRange(pinningProgress, transientIconSize, persistentIconSize);
 
         // determine bubble bar padding for pinning
         int persistentPadding = res.getDimensionPixelSize(
                 R.dimen.bubblebar_icon_spacing_persistent_taskbar);
         int transientPadding = getBubbleBarPaddingFromDeviceProfile(res,
-                mActivity.getTransientTaskbarDeviceProfile());
+                mActivity.getTransientTaskbarProfile());
         float pinningPadding = mapRange(pinningProgress, transientPadding, persistentPadding);
-        mBarView.setIconSizeAndPaddingForPinning(pinningIconSize, pinningPadding);
+
+        int persistentSpacing = res.getDimensionPixelSize(
+                R.dimen.bubblebar_expanded_icon_spacing_persistent_taskbar);
+        int transientSpacing = res.getDimensionPixelSize(R.dimen.bubblebar_expanded_icon_spacing);
+        float pinningSpacing = mapRange(pinningProgress, transientSpacing, persistentSpacing);
+
+        int persistentMargin = res.getDimensionPixelSize(
+                R.dimen.bubblebar_background_margin_persistent_taskbar);
+        int transientMargin = 0;
+        float pinningMargin = mapRange(pinningProgress, transientMargin, persistentMargin);
+        mBarView.setDimensionsForPinning(pinningIconSize, pinningPadding, pinningSpacing,
+                pinningMargin);
     }
 
     /**
@@ -785,9 +1107,11 @@ public class BubbleBarViewController {
         int persistentSpacingSize = res
                 .getDimensionPixelSize(R.dimen.bubblebar_icon_spacing_persistent_taskbar);
         int persistentBubbleBarSize = persistentBubbleSize + persistentSpacingSize * 2;
-        int persistentTaskbarHeight = activity.getPersistentTaskbarDeviceProfile().taskbarHeight;
+        int persistentTaskbarHeight =
+                activity.getPersistentTaskbarProfile().getHeight();
         int persistentBubbleBarY = (persistentTaskbarHeight - persistentBubbleBarSize) / 2;
-        int transientBubbleBarY = activity.getTransientTaskbarDeviceProfile().taskbarBottomMargin;
+        int transientBubbleBarY =
+                activity.getTransientTaskbarProfile().getBottomMargin();
         return transientBubbleBarY - persistentBubbleBarY;
     }
 
@@ -828,7 +1152,14 @@ public class BubbleBarViewController {
      */
     public void removeBubble(BubbleBarBubble b) {
         if (b != null) {
-            mBarView.removeBubble(b.getView());
+            if (Flags.updateBubbleBarTaskbarIntersection()) {
+                mBarView.removeBubble(
+                        b.getView(),
+                        () -> adjustTaskbarToBubbleBarState(isExpanded())
+                );
+            } else {
+                mBarView.removeBubble(b.getView());
+            }
             b.getView().setController(null);
         } else {
             Log.w(TAG, "removeBubble, bubble was null!");
@@ -836,10 +1167,12 @@ public class BubbleBarViewController {
     }
 
     /** Adds a new bubble and removes an old bubble at the same time. */
-    public void addBubbleAndRemoveBubble(BubbleBarBubble addedBubble,
-            BubbleBarBubble removedBubble, boolean isExpanding, boolean suppressAnimation,
-            boolean addOverflowToo) {
+    public void addBubbleAndRemoveBubble(BubbleBarBubble addedBubble, BubbleBarBubble removedBubble,
+            @Nullable BubbleBarBubble bubbleToSelect, boolean isExpanding,
+            boolean suppressAnimation, boolean addOverflowToo) {
+        BubbleView bubbleToSelectView = bubbleToSelect == null ? null : bubbleToSelect.getView();
         mBarView.addBubbleAndRemoveBubble(addedBubble.getView(), removedBubble.getView(),
+                bubbleToSelectView, suppressAnimation,
                 addOverflowToo ? () -> showOverflow(true) : null);
         addedBubble.getView().setOnClickListener(mBubbleClickListener);
         addedBubble.getView().setController(mBubbleViewController);
@@ -856,13 +1189,20 @@ public class BubbleBarViewController {
     }
 
     /** Shows or hides the overflow view. */
+    @SuppressLint("ClickableViewAccessibility")
     public void showOverflow(boolean showOverflow) {
         if (mOverflowAdded == showOverflow) return;
         mOverflowAdded = showOverflow;
         if (mOverflowAdded) {
-            mBarView.addBubble(mOverflowBubble.getView());
+            mBarView.addBubble(mOverflowBubble.getView(), /* suppressAnimation= */ true);
+            if (Flags.updateBubbleBarTaskbarIntersection()) {
+                adjustTaskbarToBubbleBarState(isExpanded());
+            }
             mOverflowBubble.getView().setOnClickListener(mBubbleClickListener);
             mOverflowBubble.getView().setController(mBubbleViewController);
+            // the drag controller sets up touch listener on the overflow so that click events
+            // dispatched from bubble bar view can trigger the click listener on the overflow
+            mBubbleDragController.setupBubbleView(mOverflowBubble.getView());
         } else {
             mBarView.removeBubble(mOverflowBubble.getView());
             mOverflowBubble.getView().setOnClickListener(null);
@@ -871,22 +1211,26 @@ public class BubbleBarViewController {
     }
 
     /** Adds the overflow view to the bubble bar while animating a view away. */
-    public void addOverflowAndRemoveBubble(BubbleBarBubble removedBubble) {
+    public void addOverflowAndRemoveBubble(BubbleBarBubble removedBubble,
+            @Nullable BubbleBarBubble bubbleToSelect) {
         if (mOverflowAdded) return;
         mOverflowAdded = true;
+        BubbleView bubbleToSelectView = bubbleToSelect == null ? null : bubbleToSelect.getView();
         mBarView.addBubbleAndRemoveBubble(mOverflowBubble.getView(), removedBubble.getView(),
-                null /* onEndRunnable */);
+                bubbleToSelectView, false /* suppressAnimation */, null /* onEndRunnable */);
         mOverflowBubble.getView().setOnClickListener(mBubbleClickListener);
         mOverflowBubble.getView().setController(mBubbleViewController);
         removedBubble.getView().setController(null);
     }
 
     /** Removes the overflow view to the bubble bar while animating a view in. */
-    public void removeOverflowAndAddBubble(BubbleBarBubble addedBubble) {
+    public void removeOverflowAndAddBubble(BubbleBarBubble addedBubble,
+            @Nullable BubbleBarBubble bubbleToSelect) {
         if (!mOverflowAdded) return;
         mOverflowAdded = false;
+        BubbleView bubbleToSelectView = bubbleToSelect == null ? null : bubbleToSelect.getView();
         mBarView.addBubbleAndRemoveBubble(addedBubble.getView(), mOverflowBubble.getView(),
-                null /* onEndRunnable */);
+                bubbleToSelectView, false /* suppressAnimation */, null /* onEndRunnable */);
         addedBubble.getView().setOnClickListener(mBubbleClickListener);
         addedBubble.getView().setController(mBubbleViewController);
         mOverflowBubble.getView().setController(null);
@@ -895,20 +1239,27 @@ public class BubbleBarViewController {
     /**
      * Adds the provided bubble to the bubble bar.
      */
-    public void addBubble(BubbleBarItem b, boolean isExpanding, boolean suppressAnimation) {
+    public void addBubble(BubbleBarItem b,
+            boolean isExpanding,
+            boolean suppressAnimation,
+            @Nullable BubbleBarBubble bubbleToSelect
+    ) {
         if (b != null) {
-            mBarView.addBubble(b.getView());
-            b.getView().setOnClickListener(mBubbleClickListener);
-            mBubbleDragController.setupBubbleView(b.getView());
-            b.getView().setController(mBubbleViewController);
-
+            BubbleView bubbleToSelectView =
+                    bubbleToSelect == null ? null : bubbleToSelect.getView();
+            addBubbleView(b.getView(), suppressAnimation, bubbleToSelectView);
+            if (Flags.updateBubbleBarTaskbarIntersection()) {
+                adjustTaskbarToBubbleBarState(/* isBubbleBarExpanded = */
+                        isExpanding || isExpanded());
+            }
             if (suppressAnimation || !(b instanceof BubbleBarBubble bubble)) {
                 // the bubble bar and handle are initialized as part of the first bubble animation.
                 // if the animation is suppressed, immediately stash or show the bubble bar to
                 // ensure they've been initialized.
                 if (mTaskbarStashController.isInApp()
                         && mBubbleStashController.isTransientTaskBar()
-                        && mTaskbarStashController.isStashed()) {
+                        && mTaskbarStashController.isStashed()
+                        && !isExpanded()) {
                     mBubbleStashController.stashBubbleBarImmediate();
                 } else {
                     mBubbleStashController.showBubbleBarImmediate();
@@ -919,6 +1270,21 @@ public class BubbleBarViewController {
         } else {
             Log.w(TAG, "addBubble, bubble was null!");
         }
+    }
+
+    private void addBubbleView(BubbleView bubbleView, boolean suppressAnimation,
+            BubbleView selectedBubbleView) {
+        mBarView.addBubble(bubbleView, selectedBubbleView, suppressAnimation);
+        bubbleView.setOnClickListener(mBubbleClickListener);
+        mBubbleDragController.setupBubbleView(bubbleView);
+        bubbleView.setController(mBubbleViewController);
+    }
+
+    /**
+     * Restore a previous bubble that is stored in {@link TaskbarSharedState}.
+     */
+    public void restoreBubble(BubbleBarItem b) {
+        addBubbleView(b.getView(), /* suppressAnimation= */ true, /* bubbleToSelectView= */ null);
     }
 
     /** Animates the bubble bar to notify the user about a bubble change. */
@@ -934,10 +1300,13 @@ public class BubbleBarViewController {
         if (isExpanded()) {
             return;
         }
+        // we're going to animate the bubble; make sure the taskbar window is visible
+        ensureTaskbarWindowVisibilityForBubbles(true);
         boolean isInApp = mTaskbarStashController.isInApp();
         // if this is the first bubble, animate to the initial state.
         if (mBarView.getBubbleChildCount() == 1 && !isUpdate) {
-            mBubbleBarViewAnimator.animateToInitialState(bubble, isInApp, isExpanding);
+            mBubbleBarViewAnimator.animateToInitialState(bubble, isInApp, isExpanding,
+                    mBarView.isShowingDropTarget());
             return;
         }
         // if we're not stashed or we're in persistent taskbar, animate for collapsed state.
@@ -950,6 +1319,20 @@ public class BubbleBarViewController {
 
         if (isInApp && mBubbleStashController.getHasHandleView()) {
             mBubbleBarViewAnimator.animateBubbleInForStashed(bubble, isExpanding);
+        }
+    }
+
+    /**
+     * Ensures the taskbar window is forcibly shown for bubbles.
+     *
+     * <p>The window has to be visible whenever new and updated bubbles are animating, and when the
+     * bubble bar is expanded.
+     */
+    private void ensureTaskbarWindowVisibilityForBubbles(boolean visible) {
+        if (mBubbleStashController.isTransientTaskBar()) {
+            mTaskbarAutohideSuspendController.updateFlag(FLAG_AUTOHIDE_SUSPEND_BUBBLES, visible);
+        } else {
+            mActivity.applyForciblyShownFlagForBubblesInPersistentTaskbar(visible);
         }
     }
 
@@ -969,34 +1352,32 @@ public class BubbleBarViewController {
         mBarView.setSelectedBubble(newlySelected.getView());
     }
 
-    /** @see #setExpanded(boolean, boolean) */
-    public void setExpanded(boolean isExpanded) {
-        setExpanded(isExpanded, /* maybeShowEdu= */ false);
+    /** @see #animateExpanded(boolean, boolean) */
+    public void animateExpanded(boolean isExpanded) {
+        animateExpanded(isExpanded, /* maybeShowEdu= */ false);
     }
 
     /**
-     * Sets whether the bubble bar should be expanded (not unstashed, but have the contents
-     * within it expanded). This method notifies SystemUI that the bubble bar is expanded and
-     * showing a selected bubble. This method should ONLY be called from UI events originating
-     * from Launcher.
+     * Sets whether the bubble bar should be animated to expanded state (not unstashed, but have
+     * the contents within it expanded). This method notifies SystemUI that the bubble bar is
+     * expanded and showing a selected bubble. This method should ONLY be called from UI events
+     * originating from Launcher.
      *
      * @param isExpanded whether the bar should be expanded
      * @param maybeShowEdu whether we should show the edu view before expanding
      */
-    public void setExpanded(boolean isExpanded, boolean maybeShowEdu) {
+    public void animateExpanded(boolean isExpanded, boolean maybeShowEdu) {
         // if we're trying to expand try showing the edu view instead
         if (maybeShowEdu && isExpanded && !mBarView.isExpanded() && maybeShowEduView()) {
             return;
         }
         if (!mBubbleBarPinning.isAnimating() && isExpanded != mBarView.isExpanded()) {
-            mBarView.setExpanded(isExpanded);
-            adjustTaskbarAndHotseatToBubbleBarState(isExpanded);
+            mBarView.animateExpanded(isExpanded);
+            adjustTaskbarToBubbleBarState(isExpanded);
             if (!isExpanded) {
                 mSystemUiProxy.collapseBubbles();
             } else {
                 mBubbleBarController.showSelectedBubble();
-                mTaskbarStashController.updateAndAnimateTransientTaskbar(true /* stash */,
-                        false /* shouldBubblesFollow */);
             }
         }
     }
@@ -1005,10 +1386,13 @@ public class BubbleBarViewController {
      * Hides the persistent taskbar if it is going to intersect with the expanded bubble bar if in
      * app or overview.
      */
-    private void adjustTaskbarAndHotseatToBubbleBarState(boolean isBubbleBarExpanded) {
+    public void adjustTaskbarToBubbleBarState(boolean isBubbleBarExpanded) {
         if (!mBubbleStashController.isBubblesShowingOnHome()
                 && !mBubbleStashController.isTransientTaskBar()) {
-            boolean hideTaskbar = isBubbleBarExpanded && isIntersectingTaskbar();
+            cancelTaskbarAlphaAnimationIfRunning();
+            boolean isIntersectingTaskbar = Flags.updateBubbleBarTaskbarIntersection()
+                    ? isIntersectingPersistentTaskbar() : isIntersectingTaskbar();
+            boolean hideTaskbar = isBubbleBarExpanded && isIntersectingTaskbar;
             Animator taskbarAlphaAnimator = mTaskbarViewPropertiesProvider.getIconsAlpha()
                     .animateToValue(hideTaskbar ? 0 : 1);
             taskbarAlphaAnimator.setDuration(hideTaskbar
@@ -1018,13 +1402,34 @@ public class BubbleBarViewController {
             }
             taskbarAlphaAnimator.setInterpolator(Interpolators.LINEAR);
             taskbarAlphaAnimator.start();
+            mTaskbarAlphaAnimator = taskbarAlphaAnimator;
         }
+    }
+
+    private void cancelTaskbarAlphaAnimationIfRunning() {
+        if (mTaskbarAlphaAnimator != null && mTaskbarAlphaAnimator.isRunning()) {
+            mTaskbarAlphaAnimator.cancel();
+        }
+        mTaskbarAlphaAnimator = null;
+    }
+
+    /** Return {@code true} if expanded bubble bar would intersect the persistent taskbar. */
+    public boolean isIntersectingPersistentTaskbar() {
+        if (mBubbleStashController.isTransientTaskBar()) {
+            return false;
+        }
+        Rect taskbarViewBounds = mTaskbarViewPropertiesProvider.getTaskbarIconsBounds();
+        Rect expandedBubbleBarBounds = new Rect(taskbarViewBounds);
+        int[] leftRight = mBarView.computeBubbleBarExpandedLeftRight();
+        expandedBubbleBarBounds.left = leftRight[0];
+        expandedBubbleBarBounds.right = leftRight[1];
+        return expandedBubbleBarBounds.intersect(taskbarViewBounds);
     }
 
     /** Return {@code true} if expanded bubble bar would intersect the taskbar. */
     public boolean isIntersectingTaskbar() {
         if (mBarView.isExpanding() || mBarView.isExpanded()) {
-            Rect taskbarViewBounds = mTaskbarViewPropertiesProvider.getTaskbarViewBounds();
+            Rect taskbarViewBounds = mTaskbarViewPropertiesProvider.getTaskbarIconsBounds();
             return mBarView.getBubbleBarExpandedBounds().intersect(taskbarViewBounds);
         } else {
             return false;
@@ -1035,15 +1440,29 @@ public class BubbleBarViewController {
      * Sets whether the bubble bar should be expanded. This method is used in response to UI events
      * from SystemUI.
      */
-    public void setExpandedFromSysui(boolean isExpanded) {
-        if (isNewBubbleAnimationRunningOrPending() && isExpanded) {
-            mBubbleBarViewAnimator.expandedWhileAnimating();
+    public void setExpandedFromSysui(boolean isExpanded, boolean animate) {
+        if (isNewBubbleAnimationRunningOrPending()) {
+            if (isExpanded) {
+                mBubbleBarViewAnimator.expandedWhileAnimating();
+            } else {
+                mBubbleBarViewAnimator.collapsedWhileAnimating();
+            }
             return;
         }
-        if (!isExpanded) {
-            mBubbleStashController.stashBubbleBar();
+        if (animate) {
+            if (!isExpanded) {
+                mBubbleStashController.stashBubbleBar();
+            } else {
+                mBubbleStashController.showBubbleBar(true /* expand the bubbles */);
+            }
         } else {
-            mBubbleStashController.showBubbleBar(true /* expand the bubbles */);
+            if (!isExpanded) {
+                mBubbleStashController.stashBubbleBarImmediate();
+            } else {
+                mBubbleStashController.showBubbleBarImmediate();
+                mBarView.setExpanded(true);
+                adjustTaskbarToBubbleBarState(true);
+            }
         }
     }
 
@@ -1073,7 +1492,7 @@ public class BubbleBarViewController {
      * Notifies SystemUI to expand the selected bubble when the bubble is released.
      */
     public void onBubbleDragRelease(BubbleBarLocation location) {
-        mSystemUiProxy.stopBubbleDrag(location, mBarView.getRestingTopPositionOnScreen());
+        mSystemUiProxy.stopBubbleDrag(location, mBarView.getTopToScreenBottom());
     }
 
     /** Handle given bubble being dismissed */
@@ -1135,6 +1554,7 @@ public class BubbleBarViewController {
 
     /** Removes all existing bubble views */
     public void removeAllBubbles() {
+        mOverflowAdded = false;
         mBarView.removeAllViews();
     }
 
@@ -1152,7 +1572,21 @@ public class BubbleBarViewController {
 
     /** Called when the controller is destroyed. */
     public void onDestroy() {
-        adjustTaskbarAndHotseatToBubbleBarState(/*isBubbleBarExpanded = */false);
+        adjustTaskbarToBubbleBarState(/*isBubbleBarExpanded = */false);
+        mBarView.removeOnLayoutChangeListener(mBubbleBarViewOnLayoutChangeListener);
+    }
+
+    /**
+     * Removes the bubble from the bubble bar and notifies sysui that the bubble should move to
+     * full screen.
+     */
+    public void moveDraggedBubbleToFullscreen(@NonNull BubbleView bubbleView, Point dropLocation) {
+        if (bubbleView.getBubble() == null) {
+            return;
+        }
+        String key = bubbleView.getBubble().getKey();
+        mSystemUiProxy.moveDraggedBubbleToFullscreen(key, dropLocation);
+        onBubbleDismissed(bubbleView);
     }
 
     /**
@@ -1197,6 +1631,24 @@ public class BubbleBarViewController {
                 stashedViewBounds).createRevealAnimator(bubbleView, !isStashed, 0);
     }
 
+    /** Notifies controller of the locked state */
+    public void setSysuiLocked(boolean sysUiLocked) {
+        if (mIsSysUiLocked != sysUiLocked) {
+            mIsSysUiLocked = sysUiLocked;
+            if (!sysUiLocked
+                    && (!Flags.updateBubbleBarTaskbarIntersection()
+                    || !mBubbleStashController.isTransientTaskBar())) {
+                // update persistent taskbar icons alpha immediately on device is unlocked
+                cancelTaskbarAlphaAnimationIfRunning();
+                boolean isIntersectingPersistentTaskbar =
+                        Flags.updateBubbleBarTaskbarIntersection()
+                                ? isIntersectingPersistentTaskbar() : isIntersectingTaskbar();
+                float targetAlpha = isExpanded() && isIntersectingPersistentTaskbar ? 0 : 1;
+                mTaskbarViewPropertiesProvider.getIconsAlpha().setValue(targetAlpha);
+            }
+        }
+    }
+
     /**
      * Listener to receive updates about bubble bar bounds changing
      */
@@ -1215,6 +1667,7 @@ public class BubbleBarViewController {
         pw.println("Bubble bar view controller state:");
         pw.println("  mHiddenForSysui: " + mHiddenForSysui);
         pw.println("  mHiddenForNoBubbles: " + mHiddenForNoBubbles);
+        pw.println("  mHiddenForStashed: " + mHiddenForStashed);
         pw.println("  mShouldShowEducation: " + mShouldShowEducation);
         pw.println("  mBubbleBarTranslationY.value: " + mBubbleBarTranslationY.value);
         pw.println("  mBubbleBarSwipeUpTranslationY: " + mBubbleBarSwipeUpTranslationY);
@@ -1230,7 +1683,7 @@ public class BubbleBarViewController {
     public interface TaskbarViewPropertiesProvider {
 
         /** Returns the bounds of the taskbar. */
-        Rect getTaskbarViewBounds();
+        Rect getTaskbarIconsBounds();
 
         /** Returns taskbar icons alpha */
         MultiPropertyFactory<View>.MultiProperty getIconsAlpha();

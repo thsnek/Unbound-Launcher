@@ -21,38 +21,37 @@ import static android.view.Display.DEFAULT_DISPLAY;
 import android.content.Context;
 import android.graphics.Rect;
 import android.util.ArrayMap;
+import android.view.Display;
 import android.view.DisplayCutout;
 import android.view.Surface;
 import android.view.WindowManager;
 import android.view.WindowMetrics;
 
 import com.android.internal.policy.SystemBarUtils;
-import com.android.launcher3.statehandlers.DesktopVisibilityController;
+import com.android.launcher3.dagger.LauncherAppSingleton;
 import com.android.launcher3.util.WindowBounds;
 import com.android.launcher3.util.window.CachedDisplayInfo;
 import com.android.launcher3.util.window.WindowManagerProxy;
-import com.android.quickstep.SystemUiProxy;
 import com.android.wm.shell.shared.desktopmode.DesktopModeStatus;
+import com.android.wm.shell.shared.desktopmode.DesktopState;
 
 import java.util.List;
 import java.util.Set;
 
+import javax.inject.Inject;
+
 /**
  * Extension of {@link WindowManagerProxy} with some assumption for the default system Launcher
  */
+@LauncherAppSingleton
 public class SystemWindowManagerProxy extends WindowManagerProxy {
 
-    private final TISBindHelper mTISBindHelper;
+    private final DesktopState mDesktopState;
 
-    public SystemWindowManagerProxy(Context context) {
+    @Inject
+    public SystemWindowManagerProxy(DesktopState desktopState) {
         super(true);
-        mTISBindHelper = new TISBindHelper(context, binder -> {});
-    }
-
-    @Override
-    public void close() {
-        super.close();
-        mTISBindHelper.onDestroy();
+        mDesktopState = desktopState;
     }
 
     @Override
@@ -62,28 +61,32 @@ public class SystemWindowManagerProxy extends WindowManagerProxy {
     }
 
     @Override
-    public boolean isInDesktopMode() {
-        DesktopVisibilityController desktopController =
-                mTISBindHelper.getDesktopVisibilityController();
-        return desktopController != null && desktopController.areDesktopTasksVisible();
+    public boolean isDisplayDesktopFirst(Context displayInfoContext) {
+        if (!mDesktopState.canEnterDesktopMode()) {
+            return false;
+        }
+        return displayInfoContext.getResources().getConfiguration()
+                .windowConfiguration.getWindowingMode() == WINDOWING_MODE_FREEFORM;
     }
 
     @Override
-    public boolean showLockedTaskbarOnHome(Context displayInfoContext) {
+    public boolean isExternalDisplay(Context displayInfoContext) {
+        // Built-in secondary displays (e.g. on dual screen devices) behave like the default one
+        return super.isExternalDisplay(displayInfoContext)
+                && getDisplay(displayInfoContext).getType() != Display.TYPE_INTERNAL;
+    }
+
+    @Override
+    public boolean showDesktopTaskbarForFreeformDisplay(Context displayInfoContext) {
         if (!DesktopModeStatus.canEnterDesktopMode(displayInfoContext)) {
             return false;
         }
+
         if (!DesktopModeStatus.enterDesktopByDefaultOnFreeformDisplay(displayInfoContext)) {
             return false;
         }
-        final boolean isFreeformDisplay = displayInfoContext.getResources().getConfiguration()
-                .windowConfiguration.getWindowingMode() == WINDOWING_MODE_FREEFORM;
-        return isFreeformDisplay;
-    }
 
-    @Override
-    public boolean isHomeVisible(Context context) {
-        return SystemUiProxy.INSTANCE.get(context).getHomeVisibilityState().isHomeVisible();
+        return isDisplayDesktopFirst(displayInfoContext);
     }
 
     @Override

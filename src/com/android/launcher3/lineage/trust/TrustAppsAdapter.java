@@ -85,6 +85,7 @@ class TrustAppsAdapter extends RecyclerView.Adapter<TrustAppsAdapter.ViewHolder>
 
             mIconView = itemView.findViewById(R.id.item_hidden_app_icon);
             mLabelView = itemView.findViewById(R.id.item_hidden_app_title);
+            com.android.launcher3.Custom.applyTypeface(mLabelView);
             mHiddenView = itemView.findViewById(R.id.item_hidden_app_switch);
             mProtectedView = itemView.findViewById(R.id.item_protected_app_switch);
         }

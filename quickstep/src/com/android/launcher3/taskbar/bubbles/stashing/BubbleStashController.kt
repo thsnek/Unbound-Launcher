@@ -24,6 +24,7 @@ import com.android.launcher3.taskbar.TaskbarInsetsController
 import com.android.launcher3.taskbar.bubbles.BubbleBarView
 import com.android.launcher3.taskbar.bubbles.BubbleBarViewController
 import com.android.launcher3.taskbar.bubbles.BubbleStashedHandleViewController
+import com.android.launcher3.util.MultiPropertyFactory
 import com.android.wm.shell.shared.animation.PhysicsAnimator
 import com.android.wm.shell.shared.bubbles.BubbleBarLocation
 import java.io.PrintWriter
@@ -69,6 +70,9 @@ interface BubbleStashController {
     /** Whether launcher enters or exits the home page. */
     val isBubblesShowingOnHome: Boolean
         get() = launcherState == BubbleLauncherState.HOME
+
+    /** Whether the bubble bar is currently allowed to be stashed. */
+    val isStashingAllowed: Boolean
 
     /** Whether launcher enters or exits the overview page. */
     val isBubblesShowingOnOverview: Boolean
@@ -124,11 +128,20 @@ interface BubbleStashController {
     /** Set a bubble bar location */
     fun setBubbleBarLocation(bubbleBarLocation: BubbleBarLocation)
 
+    /** Stashes the bubble bar in the persistent taskbar mode. */
+    fun setStashedInPersistentTaskBar(stashed: Boolean) {}
+
     /**
      * Stashes the bubble bar (transform to the handle view), or just shrink width of the expanded
      * bubble bar based on the controller implementation.
      */
     fun stashBubbleBar()
+
+    /**
+     * Animates the bubble bar to the handle at provided location. Does not update bubble bar
+     * location.
+     */
+    fun stashBubbleBarToLocation(fromLocation: BubbleBarLocation, toLocation: BubbleBarLocation) {}
 
     /** Shows the bubble bar, and expands bubbles depending on [expandBubbles]. */
     fun showBubbleBar(expandBubbles: Boolean) {
@@ -142,6 +155,9 @@ interface BubbleStashController {
      * bar.
      */
     fun showBubbleBar(expandBubbles: Boolean, bubbleBarGesture: Boolean)
+
+    /** Animates the bubble bar at the provided location. Does not update bubble bar location. */
+    fun showBubbleBarAtLocation(fromLocation: BubbleBarLocation, toLocation: BubbleBarLocation) {}
 
     // TODO(b/354218264): Move to BubbleBarViewAnimator
     /**
@@ -172,13 +188,21 @@ interface BubbleStashController {
     /** Returns bounds of the handle */
     fun getHandleBounds(bounds: Rect)
 
+    /** Returns MultiValueAlpha of the handle view when the handle view is shown. */
+    fun getHandleViewAlpha(): MultiPropertyFactory<View>.MultiProperty? = null
+
+    /** Updates the handle bounds. */
+    fun updateHandleBounds()
+
     /**
-     * Returns bubble bar Y position according to [isBubblesShowingOnHome] and
-     * [isBubblesShowingOnOverview] values. Default implementation only analyse
-     * [isBubblesShowingOnHome] and return translationY to align with the hotseat vertical center.
-     * For Other cases align bubbles with the taskbar.
+     * Default implementation only analyse [isBubblesShowingOnHome] and return value is equal to
+     * [targetTranslationYForState].
      */
     val bubbleBarTranslationY: Float
+        get() = targetTranslationYForState
+
+    /** Returns bubble bar Y target position according to [isBubblesShowingOnHome] value. */
+    val targetTranslationYForState: Float
         get() =
             if (isBubblesShowingOnHome) {
                 bubbleBarTranslationYForHotseat
@@ -198,13 +222,21 @@ interface BubbleStashController {
      */
     var inAppDisplayOverrideProgress: Float
 
+    /** Return whether in app display animation is in progress. */
+    fun isInAppDisplayAnimationInProgress() =
+        inAppDisplayOverrideProgress > 0 && inAppDisplayOverrideProgress < 1
+
+    /** Cleans up the controller. */
+    fun onDestroy() {}
+
     /** Dumps the state of BubbleStashController. */
     fun dump(pw: PrintWriter) {
         pw.println("Bubble stash controller state:")
         pw.println("  isStashed: $isStashed")
-        pw.println("  isBubblesShowingOnOverview: $isBubblesShowingOnOverview")
-        pw.println("  isBubblesShowingOnHome: $isBubblesShowingOnHome")
+        pw.println("  launcherState: $launcherState")
         pw.println("  isSysuiLocked: $isSysuiLocked")
+        pw.println("  bubbleBarTranslationYForHotseat: $bubbleBarTranslationYForHotseat")
+        pw.println("  bubbleBarTranslationYForTaskbar: $bubbleBarTranslationYForTaskbar")
     }
 
     companion object {

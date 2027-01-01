@@ -15,7 +15,6 @@
  */
 package com.android.launcher3.util
 
-import android.content.Context
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.Point
@@ -24,25 +23,28 @@ import android.hardware.display.DisplayManager
 import android.util.ArrayMap
 import android.util.DisplayMetrics
 import android.view.Display
+import android.view.Display.DEFAULT_DISPLAY
 import android.view.Surface
 import androidx.test.annotation.UiThreadTest
-import androidx.test.core.app.ApplicationProvider
 import androidx.test.filters.SmallTest
 import com.android.launcher3.LauncherPrefs
 import com.android.launcher3.LauncherPrefs.Companion.TASKBAR_PINNING
-import com.android.launcher3.LauncherPrefs.Companion.TASKBAR_PINNING_IN_DESKTOP_MODE
-import com.android.launcher3.util.DisplayController.CHANGE_DENSITY
-import com.android.launcher3.util.DisplayController.CHANGE_ROTATION
-import com.android.launcher3.util.DisplayController.CHANGE_TASKBAR_PINNING
-import com.android.launcher3.util.DisplayController.DisplayInfoChangeListener
-import com.android.launcher3.util.MainThreadInitializedObject.SandboxContext
+import com.android.launcher3.dagger.LauncherAppComponent
+import com.android.launcher3.display.DisplayController
+import com.android.launcher3.display.LauncherDisplayInfo
+import com.android.launcher3.display.LauncherDisplayInfo.Companion.CHANGE_DENSITY
+import com.android.launcher3.display.LauncherDisplayInfo.Companion.CHANGE_ROTATION
+import com.android.launcher3.testutil.rule.LazyInitRule.Companion.lazyRule
+import com.android.launcher3.util.Executors.IMMEDIATE_EXECUTOR
 import com.android.launcher3.util.window.CachedDisplayInfo
 import com.android.launcher3.util.window.WindowManagerProxy
-import junit.framework.Assert.assertFalse
-import junit.framework.Assert.assertTrue
+import com.android.tools.dagger.mutation.annotations.BindValue
+import com.android.tools.dagger.mutation.annotations.MutatedComponent
+import com.google.common.truth.Truth.assertThat
 import kotlin.math.min
 import org.junit.After
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.mockito.kotlin.any
@@ -51,6 +53,7 @@ import org.mockito.kotlin.doNothing
 import org.mockito.kotlin.doReturn
 import org.mockito.kotlin.eq
 import org.mockito.kotlin.mock
+import org.mockito.kotlin.spy
 import org.mockito.kotlin.verify
 import org.mockito.kotlin.whenever
 import org.mockito.stubbing.Answer
@@ -58,17 +61,20 @@ import org.mockito.stubbing.Answer
 /** Unit tests for {@link DisplayController} */
 @SmallTest
 @RunWith(LauncherMultivalentJUnit::class)
+@MutatedComponent(target = LauncherAppComponent::class)
 class DisplayControllerTest {
 
-    private val appContext: Context = ApplicationProvider.getApplicationContext()
+    @get:Rule val contextSpy = lazyRule { spy(SandboxApplication()) }
 
-    private val context: SandboxContext = mock()
-    private val windowManagerProxy: WindowManagerProxy = mock()
-    private val launcherPrefs: LauncherPrefs = mock()
-    private val displayManager: DisplayManager = mock()
+    private val context: SandboxApplication by contextSpy
+
+    @BindValue val windowManagerProxy: WindowManagerProxy = mock()
+    @BindValue val launcherPrefs: LauncherPrefs = mock()
+
+    private lateinit var displayManager: DisplayManager
     private val display: Display = mock()
     private val resources: Resources = mock()
-    private val displayInfoChangeListener: DisplayInfoChangeListener = mock()
+    private val displayInfoChangeListener: (Int) -> Unit = mock()
 
     private lateinit var displayController: DisplayController
 
@@ -79,25 +85,30 @@ class DisplayControllerTest {
     private val density = densityDpi / DisplayMetrics.DENSITY_DEFAULT.toFloat()
     private val bounds =
         arrayOf(
-            WindowBounds(Rect(0, 0, width, height), Rect(0, inset, 0, 0), Surface.ROTATION_0),
-            WindowBounds(Rect(0, 0, height, width), Rect(0, inset, 0, 0), Surface.ROTATION_90),
-            WindowBounds(Rect(0, 0, width, height), Rect(0, inset, 0, 0), Surface.ROTATION_180),
-            WindowBounds(Rect(0, 0, height, width), Rect(0, inset, 0, 0), Surface.ROTATION_270),
+            WindowBounds(Rect(0, 0, width, height), Rect(0, inset, 0, 0), Surface.ROTATION_0,
+                densityDpi),
+            WindowBounds(Rect(0, 0, height, width), Rect(0, inset, 0, 0), Surface.ROTATION_90,
+                densityDpi),
+            WindowBounds(Rect(0, 0, width, height), Rect(0, inset, 0, 0), Surface.ROTATION_180,
+                densityDpi),
+            WindowBounds(Rect(0, 0, height, width), Rect(0, inset, 0, 0), Surface.ROTATION_270,
+                densityDpi),
         )
-    private val configuration =
-        Configuration(appContext.resources.configuration).apply {
-            densityDpi = this@DisplayControllerTest.densityDpi
-            screenWidthDp = (bounds[0].bounds.width() / density).toInt()
-            screenHeightDp = (bounds[0].bounds.height() / density).toInt()
-            smallestScreenWidthDp = min(screenWidthDp, screenHeightDp)
-        }
+    private lateinit var configuration: Configuration
 
     @Before
     fun setUp() {
-        whenever(context.getObject(eq(WindowManagerProxy.INSTANCE))).thenReturn(windowManagerProxy)
-        whenever(context.getObject(eq(LauncherPrefs.INSTANCE))).thenReturn(launcherPrefs)
+        configuration =
+            Configuration(context.resources.configuration).apply {
+                densityDpi = this@DisplayControllerTest.densityDpi
+                screenWidthDp = (bounds[0].bounds.width() / density).toInt()
+                screenHeightDp = (bounds[0].bounds.height() / density).toInt()
+                smallestScreenWidthDp = min(screenWidthDp, screenHeightDp)
+            }
+        context.initDaggerComponent(mutatedComponentBuilder())
+        displayManager = context.spyService(DisplayManager::class.java)
+
         whenever(launcherPrefs.get(TASKBAR_PINNING)).thenReturn(false)
-        whenever(launcherPrefs.get(TASKBAR_PINNING_IN_DESKTOP_MODE)).thenReturn(true)
 
         // Mock WindowManagerProxy
         val displayInfo = CachedDisplayInfo(Point(width, height), Surface.ROTATION_0)
@@ -114,19 +125,16 @@ class DisplayControllerTest {
         whenever(windowManagerProxy.getRealBounds(any(), any())).thenAnswer { i ->
             bounds[i.getArgument<CachedDisplayInfo>(1).rotation]
         }
-        whenever(windowManagerProxy.showLockedTaskbarOnHome(any())).thenReturn(false)
 
         whenever(windowManagerProxy.getNavigationMode(any())).thenReturn(NavigationMode.NO_BUTTON)
         // Mock context
-        whenever(context.createWindowContext(any(), any(), anyOrNull())).thenReturn(context)
-        whenever(context.getSystemService(eq(DisplayManager::class.java)))
-            .thenReturn(displayManager)
+        doReturn(context).whenever(context).createWindowContext(any(), any(), anyOrNull())
         doNothing().whenever(context).registerComponentCallbacks(any())
 
         // Mock display
         whenever(display.rotation).thenReturn(displayInfo.rotation)
-        whenever(context.display).thenReturn(display)
-        whenever(displayManager.getDisplay(any())).thenReturn(display)
+        doReturn(display).whenever(context).display
+        doReturn(display).whenever(displayManager).getDisplay(any())
 
         // Mock resources
         doReturn(context).whenever(context).applicationContext
@@ -134,15 +142,15 @@ class DisplayControllerTest {
         whenever(context.resources).thenReturn(resources)
 
         // Initialize DisplayController
-        displayController = DisplayController(context)
-        displayController.addChangeListener(displayInfoChangeListener)
+        displayController = DisplayController.INSTANCE.get(context)
+        displayController.listenable
+            ?.changes
+            ?.forEach(IMMEDIATE_EXECUTOR, displayInfoChangeListener)
     }
 
     @After
     fun tearDown() {
-        // We need to reset the taskbar mode preference override even if a test throws an exception.
-        // Otherwise, it may break the following tests' assumptions.
-        DisplayController.enableTaskbarModePreferenceForTests(false)
+        context.onDestroy()
     }
 
     @Test
@@ -158,9 +166,9 @@ class DisplayControllerTest {
             }
         whenever(resources.configuration).thenReturn(configuration)
 
-        displayController.onConfigurationChanged(configuration)
+        displayController.notifyConfigChange(DEFAULT_DISPLAY)
 
-        verify(displayInfoChangeListener).onDisplayInfoChanged(any(), any(), eq(CHANGE_ROTATION))
+        verify(displayInfoChangeListener).invoke(eq(CHANGE_ROTATION))
     }
 
     @Test
@@ -169,59 +177,124 @@ class DisplayControllerTest {
         val configuration = Configuration(configuration).apply { fontScale = 1.2f }
         whenever(resources.configuration).thenReturn(configuration)
 
-        displayController.onConfigurationChanged(configuration)
+        displayController.notifyConfigChange(DEFAULT_DISPLAY)
 
-        verify(displayInfoChangeListener).onDisplayInfoChanged(any(), any(), eq(CHANGE_DENSITY))
+        verify(displayInfoChangeListener).invoke(eq(CHANGE_DENSITY))
     }
 
     @Test
-    @UiThreadTest
-    fun testTaskbarPinning() {
-        whenever(launcherPrefs.get(TASKBAR_PINNING)).thenReturn(true)
-        displayController.notifyConfigChange()
-        verify(displayInfoChangeListener)
-            .onDisplayInfoChanged(any(), any(), eq(CHANGE_TASKBAR_PINNING))
+    fun isLargeScreen_defaultDisplayLargeScreenSize_returnsTrue() {
+        val bounds =
+            WindowBounds(
+                Rect(0, 0, WindowManagerProxy.MIN_TABLET_WIDTH, 800),
+                Rect(),
+                Surface.ROTATION_0,
+            )
+        val info = setupInfoForLargeScreenTest(bounds, DEFAULT_DISPLAY, 160, false)
+
+        assertThat(info.isLargeScreen(bounds)).isTrue()
     }
 
     @Test
-    @UiThreadTest
-    fun testTaskbarPinningChangeInDesktopMode() {
-        whenever(launcherPrefs.get(TASKBAR_PINNING_IN_DESKTOP_MODE)).thenReturn(false)
-        displayController.notifyConfigChange()
-        verify(displayInfoChangeListener)
-            .onDisplayInfoChanged(any(), any(), eq(CHANGE_TASKBAR_PINNING))
+    fun isLargeScreen_desktopFormFactorLargeScreenSize_returnsTrue() {
+        val bounds =
+            WindowBounds(
+                Rect(0, 0, WindowManagerProxy.MIN_TABLET_WIDTH, 800),
+                Rect(),
+                Surface.ROTATION_0,
+            )
+        val info = setupInfoForLargeScreenTest(bounds, DEFAULT_DISPLAY, 160, true)
+
+        assertThat(info.isLargeScreen(bounds)).isTrue()
     }
 
     @Test
-    @UiThreadTest
-    fun testTaskbarPinningChangeInLockedTaskbarChange() {
-        whenever(windowManagerProxy.showLockedTaskbarOnHome(any())).thenReturn(true)
-        whenever(windowManagerProxy.isHomeVisible(any())).thenReturn(true)
-        whenever(windowManagerProxy.isInDesktopMode()).thenReturn(false)
-        whenever(launcherPrefs.get(TASKBAR_PINNING)).thenReturn(false)
-        DisplayController.enableTaskbarModePreferenceForTests(true)
+    fun isLargeScreen_defaultDisplayPhoneSize_returnsFalse() {
+        val bounds = WindowBounds(Rect(0, 0, 400, 800), Rect(), Surface.ROTATION_0)
+        val info = setupInfoForLargeScreenTest(bounds, DEFAULT_DISPLAY, 160, false)
 
-        assertTrue(displayController.getInfo().isTransientTaskbar())
-        displayController.notifyConfigChange()
-        verify(displayInfoChangeListener)
-            .onDisplayInfoChanged(any(), any(), eq(CHANGE_TASKBAR_PINNING))
-        assertFalse(displayController.getInfo().isTransientTaskbar())
+        assertThat(info.isLargeScreen(bounds)).isFalse()
     }
 
     @Test
-    @UiThreadTest
-    fun testLockedTaskbarChangeOnConfigurationChanged() {
-        whenever(windowManagerProxy.showLockedTaskbarOnHome(any())).thenReturn(true)
-        whenever(windowManagerProxy.isHomeVisible(any())).thenReturn(true)
-        whenever(windowManagerProxy.isInDesktopMode()).thenReturn(false)
-        whenever(launcherPrefs.get(TASKBAR_PINNING)).thenReturn(false)
-        DisplayController.enableTaskbarModePreferenceForTests(true)
-        assertTrue(displayController.getInfo().isTransientTaskbar())
+    fun isLargeScreen_desktopFormFactorPhoneSize_returnsTrue() {
+        val bounds = WindowBounds(Rect(0, 0, 400, 800), Rect(), Surface.ROTATION_0)
+        val info = setupInfoForLargeScreenTest(bounds, DEFAULT_DISPLAY, 160, true)
 
-        displayController.onConfigurationChanged(configuration)
+        assertThat(info.isLargeScreen(bounds)).isTrue()
+    }
 
-        verify(displayInfoChangeListener)
-            .onDisplayInfoChanged(any(), any(), eq(CHANGE_TASKBAR_PINNING))
-        assertFalse(displayController.getInfo().isTransientTaskbar())
+    @Test
+    fun isLargeScreen_externalDisplayLargeScreenSize_returnsTrue() {
+        val externalDisplayId = DEFAULT_DISPLAY + 1
+        val bounds =
+            WindowBounds(
+                Rect(0, 0, WindowManagerProxy.MIN_TABLET_WIDTH, 800),
+                Rect(),
+                Surface.ROTATION_0,
+            )
+        val info = setupInfoForLargeScreenTest(bounds, externalDisplayId, 160, false)
+
+        assertThat(info.isLargeScreen(bounds)).isTrue()
+    }
+
+    @Test
+    fun isLargeScreen_externalDisplayPhoneSize_returnsTrue() {
+        val externalDisplayId = DEFAULT_DISPLAY + 1
+        val bounds = WindowBounds(Rect(0, 0, 400, 800), Rect(), Surface.ROTATION_0)
+        val info = setupInfoForLargeScreenTest(bounds, externalDisplayId, 160, false)
+
+        assertThat(info.isLargeScreen(bounds)).isTrue()
+    }
+
+    @Test
+    fun isLargeScreen_desktopFormFactor_externalDisplayPhoneSize_returnsTrue() {
+        val externalDisplayId = DEFAULT_DISPLAY + 1
+        val bounds = WindowBounds(Rect(0, 0, 400, 800), Rect(), Surface.ROTATION_0)
+        val info = setupInfoForLargeScreenTest(bounds, externalDisplayId, 160, true)
+
+        assertThat(info.isLargeScreen(bounds)).isTrue()
+    }
+
+    /** Helper function to create a DisplayController.Info object. */
+    private fun setupInfoForLargeScreenTest(
+        bounds: WindowBounds,
+        displayId: Int,
+        densityDpi: Int,
+        isDesktopFormFactor: Boolean,
+    ): LauncherDisplayInfo {
+        val width = bounds.bounds.width()
+        val height = bounds.bounds.height()
+
+        // Mock display ID
+        whenever(display.displayId).thenReturn(displayId)
+
+        // Mock resources to reflect the desired size and density
+        val density = densityDpi / DisplayMetrics.DENSITY_DEFAULT.toFloat()
+        val testConfiguration =
+            Configuration(configuration).apply {
+                this.densityDpi = densityDpi
+                screenWidthDp = (width / density).toInt()
+                screenHeightDp = (height / density).toInt()
+            }
+        whenever(resources.configuration).thenReturn(testConfiguration)
+
+        // Mock WindowManagerProxy to return the specified bounds
+        val displayInfo = CachedDisplayInfo(Point(width, height), Surface.ROTATION_0)
+        whenever(windowManagerProxy.getDisplayInfo(any())).thenReturn(displayInfo)
+        val perDisplayBounds = ArrayMap<CachedDisplayInfo, List<WindowBounds>>()
+        perDisplayBounds[displayInfo] = listOf(bounds)
+        whenever(windowManagerProxy.estimateInternalDisplayBounds(any()))
+            .thenReturn(perDisplayBounds)
+        whenever(windowManagerProxy.getRealBounds(any(), any())).thenReturn(bounds)
+
+        // Create a new Info object with the mocked dependencies
+        return LauncherDisplayInfo(
+            context,
+            windowManagerProxy,
+            isDesktopFormFactor,
+            windowManagerProxy.estimateInternalDisplayBounds(context),
+            DisplayMetrics.DENSITY_DEVICE_STABLE,
+        )
     }
 }

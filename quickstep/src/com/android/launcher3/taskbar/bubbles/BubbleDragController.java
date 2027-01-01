@@ -15,20 +15,38 @@
  */
 package com.android.launcher3.taskbar.bubbles;
 
+import static com.android.launcher3.taskbar.TaskbarActivityContext.TASKBAR_WINDOW_FULLSCREEN_BUBBLE_DRAG;
+
 import android.annotation.SuppressLint;
+import android.content.Context;
+import android.graphics.Point;
 import android.graphics.PointF;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.dynamicanimation.animation.FloatPropertyCompat;
 
 import com.android.launcher3.taskbar.TaskbarActivityContext;
-import com.android.wm.shell.shared.bubbles.BaseBubblePinController.LocationChangeListener;
+import com.android.launcher3.taskbar.TaskbarUiState;
+import com.android.launcher3.taskbar.bubbles.BubbleBarController.BubbleBarLocationListener;
 import com.android.wm.shell.shared.bubbles.BubbleBarLocation;
+import com.android.wm.shell.shared.bubbles.ContextUtils;
+import com.android.wm.shell.shared.bubbles.DeviceConfig;
+import com.android.wm.shell.shared.bubbles.DragZone;
+import com.android.wm.shell.shared.bubbles.DragZoneFactory;
+import com.android.wm.shell.shared.bubbles.DragZoneFactory.BubbleBarPropertiesProvider;
+import com.android.wm.shell.shared.bubbles.DragZoneFactory.DesktopWindowModeChecker;
+import com.android.wm.shell.shared.bubbles.DragZoneFactory.SplitScreenModeChecker;
+import com.android.wm.shell.shared.bubbles.DraggedObject;
+import com.android.wm.shell.shared.bubbles.DropTargetManager;
+import com.android.wm.shell.shared.bubbles.DropTargetManager.DragZoneChangedListener;
+import com.android.wm.shell.shared.bubbles.logging.BubbleLog;
 
 /**
  * Controls bubble bar drag interactions.
@@ -71,16 +89,58 @@ public class BubbleDragController {
     };
 
     private final TaskbarActivityContext mActivity;
+    private final TaskbarUiState mTaskbarUiState;
     private BubbleBarController mBubbleBarController;
     private BubbleBarViewController mBubbleBarViewController;
     private BubbleDismissController mBubbleDismissController;
-    private BubbleBarPinController mBubbleBarPinController;
-    private BubblePinController mBubblePinController;
+    private BubbleBarLocationListener mBubbleBarLocationListener;
+    private final DropTargetManager mDropTargetManager;
+    private final DragZoneFactory mDragZoneFactory;
+    private final BubbleDragZoneChangedListener mBubbleDragZoneChangedListener;
 
     private boolean mIsDragging;
 
-    public BubbleDragController(TaskbarActivityContext activity) {
+    public BubbleDragController(TaskbarActivityContext activity, Context context,
+            FrameLayout dropTargetParent, TaskbarUiState taskbarUiState) {
         mActivity = activity;
+        mTaskbarUiState = taskbarUiState;
+        WindowManager windowManager = context.getSystemService(WindowManager.class);
+        DeviceConfig deviceConfig = DeviceConfig.create(context, windowManager);
+        SplitScreenModeChecker splitScreenModeChecker = new SplitScreenModeChecker() {
+            @NonNull
+            @Override
+            public SplitScreenMode getSplitScreenMode() {
+                return SplitScreenMode.NONE;
+            }
+        };
+        DesktopWindowModeChecker desktopWindowModeChecker = new DesktopWindowModeChecker() {
+            @Override
+            public boolean isSupported() {
+                return false;
+            }
+        };
+        BubbleBarPropertiesProvider bubbleBarPropertiesProvider =
+                new BubbleBarPropertiesProvider() {
+                    @Override
+                    public int getHeight() {
+                        return (int) mBubbleBarViewController.getBubbleBarCollapsedHeight();
+                    }
+
+                    @Override
+                    public int getWidth() {
+                        return (int) mBubbleBarViewController.getBubbleBarCollapsedWidth();
+                    }
+
+                    @Override
+                    public int getBottomPadding() {
+                        return (int) -mBubbleBarViewController.getBubbleBarTranslationY().value;
+                    }
+                };
+        mDragZoneFactory = new DragZoneFactory(context, deviceConfig,
+                splitScreenModeChecker, desktopWindowModeChecker, bubbleBarPropertiesProvider);
+        mBubbleDragZoneChangedListener = new BubbleDragZoneChangedListener();
+        mDropTargetManager =
+            new DropTargetManager(context, dropTargetParent, mBubbleDragZoneChangedListener);
     }
 
     /**
@@ -88,19 +148,12 @@ public class BubbleDragController {
      * Should be careful to only access things that were created in constructors for now, as some
      * controllers may still be waiting for init().
      */
-    public void init(@NonNull BubbleControllers bubbleControllers) {
+    public void init(@NonNull BubbleControllers bubbleControllers,
+            BubbleBarLocationListener bubbleBarLocationListener) {
         mBubbleBarController = bubbleControllers.bubbleBarController;
         mBubbleBarViewController = bubbleControllers.bubbleBarViewController;
         mBubbleDismissController = bubbleControllers.bubbleDismissController;
-        mBubbleBarPinController = bubbleControllers.bubbleBarPinController;
-        mBubblePinController = bubbleControllers.bubblePinController;
-        mBubbleDismissController.setListener(
-                stuck -> {
-                    if (stuck) {
-                        mBubbleBarPinController.onStuckToDismissTarget();
-                        mBubblePinController.onStuckToDismissTarget();
-                    }
-                });
+        mBubbleBarLocationListener = bubbleBarLocationListener;
     }
 
     /**
@@ -108,69 +161,64 @@ public class BubbleDragController {
      */
     @SuppressLint("ClickableViewAccessibility")
     public void setupBubbleView(@NonNull BubbleView bubbleView) {
-        if (!(bubbleView.getBubble() instanceof BubbleBarBubble)) {
-            // Don't setup dragging for overflow bubble view
-            return;
-        }
+        final boolean draggable = bubbleView.getBubble() instanceof BubbleBarBubble;
 
-        bubbleView.setOnTouchListener(new BubbleTouchListener() {
-
-            private BubbleBarLocation mReleasedLocation = BubbleBarLocation.DEFAULT;
-
-            private final LocationChangeListener mLocationChangeListener =
-                    new LocationChangeListener() {
-                        @Override
-                        public void onChange(@NonNull BubbleBarLocation location) {
-                            mBubbleBarController.animateBubbleBarLocation(location);
-                        }
-
-                        @Override
-                        public void onRelease(@NonNull BubbleBarLocation location) {
-                            mReleasedLocation = location;
-                        }
-                    };
+        bubbleView.setOnTouchListener(new BubbleTouchListener(draggable) {
 
             @Override
             void onDragStart() {
-                mBubblePinController.setListener(mLocationChangeListener);
                 mBubbleBarViewController.onBubbleDragStart(bubbleView);
-                mBubblePinController.onDragStart(
-                        mBubbleBarViewController.getBubbleBarLocation().isOnLeft(
-                                bubbleView.isLayoutRtl()));
+                    DraggedObject.Bubble draggedBubble =
+                            new DraggedObject.Bubble(
+                                    mBubbleBarViewController.getBubbleBarLocation());
+                    mDropTargetManager.onDragStarted(draggedBubble,
+                            mDragZoneFactory.createSortedDragZones(draggedBubble));
             }
 
             @Override
             protected void onDragUpdate(float x, float y, float newTx, float newTy) {
                 bubbleView.setDragTranslationX(newTx);
                 bubbleView.setTranslationY(newTy);
-                mBubblePinController.onDragUpdate(x, y);
             }
 
             @Override
             protected void onDragRelease() {
-                mBubblePinController.onDragEnd();
-                mBubbleBarViewController.onBubbleDragRelease(mReleasedLocation);
+                mDropTargetManager.onDragEnded();
+                if (!mBubbleDragZoneChangedListener.isDraggedToFullscreen()) {
+                    // TODO b/393173014: check for desktop window and split once they're
+                    //  implemented. this notifies wm shell that the dragged bubble was
+                    //  released so that we can show the expanded view. we only want to show it
+                    //  after releasing in a Bubble zone. But Split and Desktop Window aren't
+                    //  implemented yet, so we only check for full screen for now.
+                    mBubbleBarViewController.onBubbleDragRelease(
+                            mBubbleDragZoneChangedListener.mBubbleBarLocation);
+                }
             }
 
             @Override
             protected void onDragDismiss() {
-                mBubblePinController.onDragEnd();
+                mDropTargetManager.onDragEnded();
                 mBubbleBarViewController.onBubbleDismissed(bubbleView);
                 mBubbleBarViewController.onBubbleDragEnd();
             }
 
             @Override
-            void onDragEnd() {
-                mBubbleBarController.updateBubbleBarLocation(mReleasedLocation,
+            void onDragEnd(float x, float y) {
+                mBubbleBarController.updateBubbleBarLocation(
+                        mBubbleDragZoneChangedListener.mBubbleBarLocation,
                         BubbleBarLocation.UpdateSource.DRAG_BUBBLE);
+                mDropTargetManager.onDragEnded();
+                if (mBubbleDragZoneChangedListener.isDraggedToFullscreen()) {
+                    mBubbleBarViewController.moveDraggedBubbleToFullscreen(
+                            bubbleView, new Point((int) x, (int) y));
+                }
                 mBubbleBarViewController.onBubbleDragEnd();
-                mBubblePinController.setListener(null);
             }
 
             @Override
             protected PointF getRestingPosition() {
                 return mBubbleBarViewController.getDraggedBubbleReleaseTranslation(
-                        getInitialPosition(), mReleasedLocation);
+                        getInitialPosition(), mBubbleDragZoneChangedListener.mBubbleBarLocation);
             }
         });
     }
@@ -181,65 +229,60 @@ public class BubbleDragController {
     @SuppressLint("ClickableViewAccessibility")
     public void setupBubbleBarView(@NonNull BubbleBarView bubbleBarView) {
         PointF initialRelativePivot = new PointF();
-        bubbleBarView.setOnTouchListener(new BubbleTouchListener() {
-
-            private BubbleBarLocation mReleasedLocation = BubbleBarLocation.DEFAULT;
-
-            private final LocationChangeListener mLocationChangeListener =
-                    location -> mReleasedLocation = location;
+        bubbleBarView.setOnTouchListener(new BubbleTouchListener(/* draggable= */ true) {
 
             @Override
-            protected boolean onTouchDown(@NonNull View view, @NonNull MotionEvent event) {
-                if (bubbleBarView.isExpanded()) return false;
-                return super.onTouchDown(view, event);
+            protected boolean skip() {
+                return bubbleBarView.isExpanded() && !bubbleBarView.isExpanding();
             }
 
             @Override
             void onDragStart() {
-                mBubbleBarPinController.setListener(mLocationChangeListener);
                 initialRelativePivot.set(bubbleBarView.getRelativePivotX(),
                         bubbleBarView.getRelativePivotY());
                 // By default the bubble bar view pivot is in bottom right corner, while dragging
                 // it should be centered in order to align it with the dismiss target view
                 bubbleBarView.setRelativePivot(/* x = */ 0.5f, /* y = */ 0.5f);
                 bubbleBarView.setIsDragging(true);
-                mBubbleBarPinController.onDragStart(
-                        bubbleBarView.getBubbleBarLocation().isOnLeft(bubbleBarView.isLayoutRtl()));
+                DraggedObject.BubbleBar draggedBubbleBar = new DraggedObject.BubbleBar(
+                        mBubbleBarViewController.getBubbleBarLocation());
+                mDropTargetManager.onDragStarted(draggedBubbleBar,
+                        mDragZoneFactory.createSortedDragZones(draggedBubbleBar));
             }
 
             @Override
             protected void onDragUpdate(float x, float y, float newTx, float newTy) {
                 bubbleBarView.setTranslationX(newTx);
                 bubbleBarView.setTranslationY(newTy);
-                mBubbleBarPinController.onDragUpdate(x, y);
             }
 
             @Override
             protected void onDragRelease() {
-                mBubbleBarPinController.onDragEnd();
+                mDropTargetManager.onDragEnded();
             }
 
             @Override
             protected void onDragDismiss() {
-                mBubbleBarPinController.onDragEnd();
+                mDropTargetManager.onDragEnded();
             }
 
             @Override
-            void onDragEnd() {
+            void onDragEnd(float x, float y) {
                 // Make sure to update location as the first thing. Pivot update causes a relayout
-                mBubbleBarController.updateBubbleBarLocation(mReleasedLocation,
+                mBubbleBarController.updateBubbleBarLocation(
+                        mBubbleDragZoneChangedListener.mBubbleBarLocation,
                         BubbleBarLocation.UpdateSource.DRAG_BAR);
                 bubbleBarView.setIsDragging(false);
                 // Restoring the initial pivot for the bubble bar view
                 bubbleBarView.setRelativePivot(initialRelativePivot.x, initialRelativePivot.y);
                 mBubbleBarViewController.onBubbleBarDragEnd();
-                mBubbleBarPinController.setListener(null);
+                mDropTargetManager.onDragEnded();
             }
 
             @Override
             protected PointF getRestingPosition() {
                 return mBubbleBarViewController.getBubbleBarDragReleaseTranslation(
-                        getInitialPosition(), mReleasedLocation);
+                        getInitialPosition(), mBubbleDragZoneChangedListener.mBubbleBarLocation);
             }
         });
     }
@@ -252,6 +295,7 @@ public class BubbleDragController {
     /** Sets whether something is being dragged or not. */
     public void setIsDragging(boolean isDragging) {
         mIsDragging = isDragging;
+        mTaskbarUiState.setIsBubbleDragging(isDragging);
     }
 
     /**
@@ -296,15 +340,25 @@ public class BubbleDragController {
             CANCELLED
         }
 
+        private final boolean mDraggable;
         private final PointF mTouchDownLocation = new PointF();
         private final PointF mViewInitialPosition = new PointF();
         private final VelocityTracker mVelocityTracker = VelocityTracker.obtain();
-        private final long mPressToDragTimeout = ViewConfiguration.getLongPressTimeout() / 2;
+        private final long mPressToDragTimeout = ViewConfiguration.getLongPressTimeout();
         private State mState = State.IDLE;
         private int mTouchSlop = -1;
         private BubbleDragAnimator mAnimator;
         @Nullable
         private Runnable mLongClickRunnable;
+
+        BubbleTouchListener(boolean draggable) {
+            mDraggable = draggable;
+        }
+
+        /** Whether this touch listener should skip handling the current event. */
+        protected boolean skip() {
+            return false;
+        }
 
         /**
          * Called when the dragging interaction has started
@@ -320,7 +374,7 @@ public class BubbleDragController {
         /**
          * Called when the dragging interaction has ended and all the animations have completed
          */
-        abstract void onDragEnd();
+        abstract void onDragEnd(float x, float y);
 
         /**
          * Called when the dragged bubble is released outside of the dismiss target area and will
@@ -353,10 +407,14 @@ public class BubbleDragController {
         @Override
         @SuppressLint("ClickableViewAccessibility")
         public boolean onTouch(@NonNull View view, @NonNull MotionEvent event) {
+            if (skip()) {
+                return false;
+            }
             updateVelocity(event);
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    return onTouchDown(view, event);
+                    onTouchDown(view, event);
+                    break;
                 case MotionEvent.ACTION_MOVE:
                     onTouchMove(view, event);
                     break;
@@ -375,16 +433,17 @@ public class BubbleDragController {
          *
          * @param view  the view that received the event
          * @param event the motion event
-         * @return true if the gesture should be intercepted and handled, false otherwise. Note if
-         * the false is returned subsequent events in the gesture won't get reported.
          */
-        protected boolean onTouchDown(@NonNull View view, @NonNull MotionEvent event) {
+        protected void onTouchDown(@NonNull View view, @NonNull MotionEvent event) {
+            BubbleLog.d("BubbleDragController.onTouchDown() x=%f,y=%f,state=%s",
+                    event.getRawX(), event.getRawY(), mState.toString());
             mState = State.TOUCHED;
             mTouchSlop = ViewConfiguration.get(view.getContext()).getScaledTouchSlop();
             mTouchDownLocation.set(event.getRawX(), event.getRawY());
             mViewInitialPosition.set(view.getTranslationX(), view.getTranslationY());
-            setupLongClickHandler(view);
-            return true;
+            if (mDraggable) {
+                setupLongClickHandler(view);
+            }
         }
 
         /**
@@ -420,6 +479,8 @@ public class BubbleDragController {
          * @param event the motion event
          */
         protected void onTouchUp(@NonNull View view, @NonNull MotionEvent event) {
+            BubbleLog.d("BubbleDragController.onTouchUp() x=%f,y=%f,state=%s",
+                    event.getRawX(), event.getRawY(), mState.toString());
             switch (mState) {
                 case TOUCHED:
                     view.performClick();
@@ -441,6 +502,8 @@ public class BubbleDragController {
          * @param event the motion event
          */
         protected void onTouchCancel(@NonNull View view, @NonNull MotionEvent event) {
+            BubbleLog.d("BubbleDragController.onTouchCancel() x=%f,y=%f,state=%s",
+                    event.getRawX(), event.getRawY(), mState.toString());
             if (mState == State.DRAGGING) {
                 stopDragging(view, event);
             } else {
@@ -451,7 +514,7 @@ public class BubbleDragController {
         private void startDragging(@NonNull View view) {
             onDragStart();
             BubbleDragController.this.setIsDragging(true);
-            mActivity.setTaskbarWindowFullscreen(true);
+            mActivity.setTaskbarWindowFullscreen(true, TASKBAR_WINDOW_FULLSCREEN_BUBBLE_DRAG);
             mAnimator = new BubbleDragAnimator(view);
             mAnimator.animateFocused();
             mBubbleDismissController.setupDismissView(view, mAnimator);
@@ -460,7 +523,15 @@ public class BubbleDragController {
 
         private void drag(@NonNull View view, @NonNull MotionEvent event, float dx, float dy,
                 float x, float y) {
-            if (mBubbleDismissController.handleTouchEvent(event)) return;
+            // notify drop target manager about the new drag location regardless of whether we
+            // are in the dismiss zone so that it can keep track of the current zone and update
+            // the drop target view
+            mDropTargetManager.onDragUpdated((int) x, (int) y);
+            if (mBubbleDismissController.handleTouchEvent(event)) {
+                // if we're dragging within the dismiss target, return immediately; the dragged
+                // object is manipulated by the dismiss target
+                return;
+            }
             final float newTx = mViewInitialPosition.x + dx;
             final float newTy = mViewInitialPosition.y + dy;
             onDragUpdate(x, y, newTx, newTy);
@@ -469,9 +540,9 @@ public class BubbleDragController {
         private void stopDragging(@NonNull View view, @NonNull MotionEvent event) {
             BubbleDragController.this.setIsDragging(false);
             Runnable onComplete = () -> {
-                mActivity.setTaskbarWindowFullscreen(false);
+                mActivity.setTaskbarWindowFullscreen(false, TASKBAR_WINDOW_FULLSCREEN_BUBBLE_DRAG);
                 cleanUp(view);
-                onDragEnd();
+                onDragEnd(event.getRawX(), event.getRawY());
             };
 
             if (mBubbleDismissController.handleTouchEvent(event)) {
@@ -479,8 +550,12 @@ public class BubbleDragController {
                 mAnimator.animateDismiss(mViewInitialPosition, onComplete);
             } else {
                 onDragRelease();
-                mAnimator.animateToRestingState(getRestingPosition(), getCurrentVelocity(),
-                        onComplete);
+                if (mBubbleDragZoneChangedListener.isDraggedToFullscreen()) {
+                    onComplete.run();
+                } else {
+                    mAnimator.animateToRestingState(getRestingPosition(), getCurrentVelocity(),
+                            onComplete);
+                }
             }
             mBubbleDismissController.hideDismissView();
         }
@@ -519,5 +594,66 @@ public class BubbleDragController {
             mVelocityTracker.computeCurrentVelocity(/* units = */ 1000);
             return new PointF(mVelocityTracker.getXVelocity(), mVelocityTracker.getYVelocity());
         }
+    }
+
+    private class BubbleDragZoneChangedListener implements DragZoneChangedListener {
+
+        private BubbleBarLocation mInitialLocation = BubbleBarLocation.DEFAULT;
+        private BubbleBarLocation mBubbleBarLocation = BubbleBarLocation.DEFAULT;
+        private DragZone mDragZone;
+
+        boolean isDraggedToFullscreen() {
+            return mDragZone instanceof DragZone.FullScreen;
+        }
+
+        @Override
+        public void onInitialDragZoneSet(@Nullable DragZone dragZone) {
+            mDragZone = dragZone;
+            if (dragZone instanceof DragZone.Bubble.Left) {
+                mBubbleBarLocation = BubbleBarLocation.LEFT;
+            } else if (dragZone instanceof DragZone.Bubble.Right) {
+                mBubbleBarLocation = BubbleBarLocation.RIGHT;
+            }
+            mInitialLocation = mBubbleBarLocation;
+        }
+
+        @Override
+        public void onDragZoneChanged(@NonNull DraggedObject draggedObject, @Nullable DragZone from,
+                @Nullable DragZone to) {
+            mDragZone = to;
+            final boolean inLeftBubbleZone = to instanceof DragZone.Bubble.Left;
+            final boolean inRightBubbleZone = to instanceof DragZone.Bubble.Right;
+            final boolean inDismissZone = to instanceof DragZone.Dismiss;
+            final boolean draggingBubble = draggedObject instanceof DraggedObject.Bubble;
+
+            if (inLeftBubbleZone && mBubbleBarLocation != BubbleBarLocation.LEFT) {
+                if (draggingBubble) {
+                    // listener will be notified by BubbleBarController
+                    mBubbleBarController.animateBubbleBarLocation(BubbleBarLocation.LEFT);
+                } else {
+                    // otherwise notify listener manually
+                    mBubbleBarLocationListener.onBubbleBarLocationAnimated(BubbleBarLocation.LEFT);
+                }
+                mBubbleBarLocation = BubbleBarLocation.LEFT;
+            } else if (inRightBubbleZone && mBubbleBarLocation != BubbleBarLocation.RIGHT) {
+                if (draggingBubble) {
+                    mBubbleBarController.animateBubbleBarLocation(BubbleBarLocation.RIGHT);
+                } else {
+                    mBubbleBarLocationListener.onBubbleBarLocationAnimated(BubbleBarLocation.RIGHT);
+                }
+                mBubbleBarLocation = BubbleBarLocation.RIGHT;
+            } else if (inDismissZone && draggingBubble) {
+                final boolean lastBubbleLocationDifferentFromInitial =
+                        BubbleBarLocation.isDifferentSides(mBubbleBarLocation, mInitialLocation,
+                                ContextUtils.isRtl(mActivity));
+                if (lastBubbleLocationDifferentFromInitial) {
+                    mBubbleBarLocation = mInitialLocation;
+                    mBubbleBarController.animateBubbleBarLocation(mInitialLocation);
+                }
+            }
+        }
+
+        @Override
+        public void onDragEnded(@Nullable DragZone zone) {}
     }
 }

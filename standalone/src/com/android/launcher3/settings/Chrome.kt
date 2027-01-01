@@ -77,6 +77,7 @@ object Chrome {
             behavior = AppBarLayout.ScrollingViewBehavior()
         })
         setContentView(root)
+        com.android.launcher3.Custom.applyTypefaceTree(root)
         SettingsUi.insets(a,root)
     }
 

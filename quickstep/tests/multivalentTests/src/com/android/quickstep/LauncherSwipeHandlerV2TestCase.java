@@ -33,11 +33,13 @@ import com.android.launcher3.util.LauncherMultivalentJUnit;
 import com.android.quickstep.views.RecentsView;
 
 import org.junit.Before;
+import org.junit.Ignore;
 import org.junit.runner.RunWith;
 import org.mockito.Mock;
 
 @SmallTest
 @RunWith(LauncherMultivalentJUnit.class)
+@Ignore("b/467431341")
 public class LauncherSwipeHandlerV2TestCase extends AbsSwipeUpHandlerTestCase<
         LauncherState,
         QuickstepLauncher,
@@ -69,16 +71,17 @@ public class LauncherSwipeHandlerV2TestCase extends AbsSwipeUpHandlerTestCase<
 
     @NonNull
     @Override
-    protected LauncherSwipeHandlerV2 createSwipeHandler(
-            long touchTimeMs, boolean continuingLastGesture) {
+    protected LauncherSwipeHandlerV2 createSwipeHandlerInternal(boolean continuingLastGesture) {
         return new LauncherSwipeHandlerV2(
                 mContext,
-                mRecentsAnimationDeviceState,
                 mTaskAnimationManager,
+                mDeviceState,
+                mRotationTouchHelper,
                 mGestureState,
-                touchTimeMs,
                 continuingLastGesture,
-                mInputConsumerController);
+                mInputConsumerController,
+                mMSDLPlayerWrapper,
+                mContext.getDisplayId());
     }
 
     @NonNull
@@ -91,5 +94,23 @@ public class LauncherSwipeHandlerV2TestCase extends AbsSwipeUpHandlerTestCase<
     @Override
     protected RecentsView<QuickstepLauncher, LauncherState> getRecentsView() {
         return mRecentsView;
+    }
+
+    @NonNull
+    @Override
+    protected LauncherState getBaseState() {
+        return LauncherState.NORMAL;
+    }
+
+    @NonNull
+    @Override
+    protected LauncherState[] getAllStates() {
+        return LauncherState.values();
+    }
+
+    @NonNull
+    @Override
+    protected LauncherState getOverviewState() {
+        return LauncherState.OVERVIEW;
     }
 }

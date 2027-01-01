@@ -16,7 +16,6 @@
 package com.android.launcher3.allapps.search;
 
 import static com.android.launcher3.allapps.BaseAllAppsAdapter.VIEW_TYPE_EMPTY_SEARCH;
-import static com.android.launcher3.util.Executors.MAIN_EXECUTOR;
 import static com.android.launcher3.util.Executors.UI_HELPER_EXECUTOR;
 
 import android.content.Context;
@@ -44,6 +43,7 @@ import com.android.launcher3.search.StringMatcherUtility;
 import com.android.launcher3.util.ApiWrapper;
 import com.android.launcher3.util.ComponentKey;
 import com.android.launcher3.util.LabelComparator;
+import com.android.launcher3.util.LooperExecutor;
 import com.android.launcher3.util.PackageManagerHelper;
 
 import java.util.ArrayList;
@@ -52,12 +52,11 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * The default search implementation.
+ * The default search implementation, enhanced with Unbound instant ranking and custom label support.
  */
 public class DefaultAppSearchAlgorithm implements SearchAlgorithm<AdapterItem> {
 
@@ -67,20 +66,24 @@ public class DefaultAppSearchAlgorithm implements SearchAlgorithm<AdapterItem> {
     private final Handler mResultHandler;
     private final boolean mAddNoResultsMessage;
     @Nullable
-    private final AllAppsStore<?> mAppsStore;
+    private final AllAppsStore mAppsStore;
 
-    public DefaultAppSearchAlgorithm(Context context) {
-        this(context, false, null);
+    public DefaultAppSearchAlgorithm(Context context, LooperExecutor uiExecutor) {
+        this(context, uiExecutor, false, null);
     }
 
-    public DefaultAppSearchAlgorithm(Context context, boolean addNoResultsMessage) {
-        this(context, addNoResultsMessage, null);
+    public DefaultAppSearchAlgorithm(
+            Context context, LooperExecutor uiExecutor, boolean addNoResultsMessage) {
+        this(context, uiExecutor, addNoResultsMessage, null);
     }
 
-    public DefaultAppSearchAlgorithm(Context context, boolean addNoResultsMessage,
-            @Nullable AllAppsStore<?> appsStore) {
+    public DefaultAppSearchAlgorithm(
+            Context context,
+            LooperExecutor uiExecutor,
+            boolean addNoResultsMessage,
+            @Nullable AllAppsStore appsStore) {
         mAppState = LauncherAppState.getInstance(context);
-        mResultHandler = new Handler(MAIN_EXECUTOR.getLooper());
+        mResultHandler = new Handler(uiExecutor.getLooper());
         mAddNoResultsMessage = addNoResultsMessage;
         mAppsStore = appsStore;
     }
@@ -114,8 +117,6 @@ public class DefaultAppSearchAlgorithm implements SearchAlgorithm<AdapterItem> {
             return;
         }
 
-        // Fallback when AllAppsStore is not yet populated (e.g. cold start before bindAllApps)
-        // or when invoked without an AllAppsStore reference.
         mAppState.getModel().runWithAllApps(modelApps -> {
             if (request != mGeneration.get()) return;
             if (modelApps != null && !modelApps.isEmpty()) {
@@ -172,8 +173,7 @@ public class DefaultAppSearchAlgorithm implements SearchAlgorithm<AdapterItem> {
                 if (!filter.shouldShowApp(lai.getComponentName())) {
                     continue;
                 }
-                AppInfo info = new AppInfo(lai, userCache.getUserInfo(user),
-                        apiWrapper, pmHelper, false);
+                AppInfo info = new AppInfo(context, lai, user);
                 info.title = lai.getLabel();
                 result.add(info);
             }
@@ -198,16 +198,12 @@ public class DefaultAppSearchAlgorithm implements SearchAlgorithm<AdapterItem> {
 
     private static AdapterItem getEmptyMessageAdapterItem(String query) {
         AdapterItem item = new AdapterItem(VIEW_TYPE_EMPTY_SEARCH);
-        // Add a place holder info to propagate the query
-        AppInfo placeHolder = new AppInfo();
-        placeHolder.title = query;
-        item.itemInfo = placeHolder;
+        AppInfo placeHolderAppInfo = new AppInfo();
+        placeHolderAppInfo.title = query;
+        item.itemInfo = placeHolderAppInfo;
         return item;
     }
 
-    /**
-     * Filters {@link AppInfo}s matching specified query
-     */
     @AnyThread
     public static ArrayList<AdapterItem> getTitleMatchResult(Context context, List<AppInfo> apps,
             String query) {

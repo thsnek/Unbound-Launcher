@@ -1,229 +1,319 @@
 package com.android.launcher3.settings
 
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
-import android.graphics.*
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.ImageDecoder
+import android.graphics.drawable.Drawable
+import android.net.Uri
 import android.os.Bundle
 import android.os.Process
-import android.text.InputFilter
-import android.view.Gravity
-import android.view.View
-import android.widget.*
-import androidx.core.widget.doAfterTextChanged
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import com.android.launcher3.Custom
-import com.android.launcher3.R
+import com.android.launcher3.settings.ui.ExpressiveBackButton
+import com.android.launcher3.settings.ui.ExpressiveChoiceSheet
+import com.android.launcher3.settings.ui.ExpressiveSectionHeader
+import com.android.launcher3.settings.ui.ExpressiveSettingsRow
+import com.android.launcher3.settings.ui.UnboundExpressiveTheme
 import com.android.launcher3.util.Executors
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.File
 import java.util.UUID
 
-class IconEditor : Activity() {
+class IconEditor : ComponentActivity() {
     override fun attachBaseContext(base: Context) = super.attachBaseContext(Custom.themed(base))
-    private val key by lazy { intent.getStringExtra("component").orEmpty() }
-    private val prefs by lazy { Custom.prefs(this) }
-    private val draft by lazy { lastNonConfigurationInstance as? Draft ?: Draft() }
-    private class Draft(var label: String? = null,var bitmap: Bitmap? = null,var reset: Boolean = false)
-    override fun onRetainNonConfigurationInstance(): Any = draft
-    private lateinit var item: AppRow
-    private lateinit var icon: ImageView
-    private lateinit var save: Button
-    private var requestId = 0
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        title = "Edit icon and label"
-        val body = Chrome.page(this)
-        val loading = ProgressBar(this)
-        body.addView(loading,LinearLayout.LayoutParams(dp(40),dp(40)).apply { gravity = Gravity.CENTER })
-        Executors.UI_HELPER_EXECUTOR.execute {
-            val entry = getSystemService(LauncherApps::class.java)
-                .getActivityList(key.substringBefore('/'),Process.myUserHandle())
-                .find { it.componentName.flattenToString() == key }
-            if (entry == null) { runOnUiThread { finish() }; return@execute }
-            val name = entry.label.toString()
-            val row = AppRow(entry,name,prefs.getString("ub_label_$key",null) ?: name,
-                prefs.getString("ub_image_$key",null))
-            val packs = installedPacks(this).mapNotNull { (pack,label) ->
-                val draw = runCatching { Custom.packIcon(this,pack,key) }.getOrNull() ?: return@mapNotNull null
-                label to draw
+        val componentKey = intent.getStringExtra("component").orEmpty()
+        if (componentKey.isEmpty()) {
+            finish()
+            return
+        }
+        setContent {
+            UnboundExpressiveTheme {
+                IconEditorScreen(
+                    componentKey = componentKey,
+                    onClose = { finish() },
+                )
             }
-            runOnUiThread {
-                if (isDestroyed || isFinishing) return@runOnUiThread
+        }
+    }
+}
+
+@Composable
+private fun IconEditorScreen(
+    componentKey: String,
+    onClose: () -> Unit,
+) {
+    val context = LocalContext.current
+    val prefs = remember(context) { Custom.prefs(context) }
+
+    var item by remember { mutableStateOf<AppRow?>(null) }
+    var packs by remember { mutableStateOf<List<Pair<String, Drawable>>>(emptyList()) }
+    var labelText by remember { mutableStateOf("") }
+    var draftBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var resetIcon by remember { mutableStateOf(false) }
+    var previewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var showPackSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(componentKey) {
+        Executors.UI_HELPER_EXECUTOR.execute {
+            val entry = context.getSystemService(LauncherApps::class.java)
+                .getActivityList(componentKey.substringBefore('/'), Process.myUserHandle())
+                .find { it.componentName.flattenToString() == componentKey }
+            if (entry == null) {
+                Executors.MAIN_EXECUTOR.execute { onClose() }
+                return@execute
+            }
+            val original = entry.label.toString()
+            val row = AppRow(
+                entry = entry,
+                original = original,
+                label = prefs.getString("ub_label_$componentKey", null) ?: original,
+                image = prefs.getString("ub_image_$componentKey", null),
+            )
+            val foundPacks = installedPacks(context).mapNotNull { (pkg, title) ->
+                val draw = runCatching { Custom.packIcon(context, pkg, componentKey) }.getOrNull() ?: return@mapNotNull null
+                title to draw
+            }
+            Executors.MAIN_EXECUTOR.execute {
                 item = row
-                body.removeView(loading)
-                populate(body,packs)
+                labelText = row.label
+                packs = foundPacks
             }
         }
     }
 
-    private fun populate(body: LinearLayout,packs: List<Pair<String,android.graphics.drawable.Drawable>>) {
-        icon = ImageView(this)
-        body.addView(icon,LinearLayout.LayoutParams(dp(88),dp(88)).apply { gravity = Gravity.CENTER })
-        val label = TextView(this).apply { gravity = Gravity.CENTER; textSize = 18f }
-        body.addView(label,-1,-2)
-        body.addView(TextView(this).apply {
-            text = "Original · ${item.original}"
-            gravity = Gravity.CENTER
-            setTextColor(getColor(R.color.ub_secondary))
-            setPadding(0,dp(4),0,dp(18))
-        })
-        val field = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = group(true,true)
-            setPaddingRelative(dp(18),dp(10),dp(18),dp(6))
-        }
-        val caption = TextView(this).apply {
-            text = "App label"
-            setTextColor(getColor(R.color.ub_accent))
-            textSize = 13f
-        }
-        field.addView(caption)
-        val input = EditText(this).apply {
-            id = View.generateViewId()
-            caption.labelFor = id
-            textSize = 17f
-            setTextColor(getColor(R.color.ub_text))
-            hint = item.original
-            backgroundTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.ub_accent))
-            setSingleLine()
-            filters = arrayOf(InputFilter.LengthFilter(80))
-            doAfterTextChanged {
-                draft.label = it.toString()
-                label.text = it.toString().trim().ifEmpty { item.original }
-            }
-            setText(draft.label ?: item.label)
-        }
-        field.addView(input,-1,-2)
-        body.addView(field,-1,-2)
-        fun action(text: String, first: Boolean = false, last: Boolean = false, run: () -> Unit) {
-            val button = TextView(this).apply {
-                this.text = text
-                textSize = 16f
-                setTextColor(getColor(R.color.ub_accent))
-                background = feedback(group(first,last))
-                setPaddingRelative(dp(18),dp(15),dp(18),dp(15))
-                minimumHeight = dp(48)
-                setOnClickListener { run() }
-            }
-            body.addView(button,LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(if (first) 16 else 3) })
-        }
-        action("Choose image",first = true) {
-            val photo = Intent("android.provider.action.PICK_IMAGES").setType("image/*")
-            val document = Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
-            try { startActivityForResult(if (photo.resolveActivity(packageManager) != null) photo else document,1) }
-            catch (_: RuntimeException) { message("No image picker available") }
-        }
-        if (packs.isNotEmpty()) action("Choose from icon pack") {
-            MaterialAlertDialogBuilder(this).setTitle("Icon pack")
-                .setItems(packs.map { it.first }.toTypedArray()) { _,i ->
-                    val draw = packs[i].second
-                    val image = Bitmap.createBitmap(192,192,Bitmap.Config.ARGB_8888)
-                    draw.setBounds(0,0,192,192)
-                    draw.draw(Canvas(image))
-                    draft.bitmap = image
-                    draft.reset = false
-                    render()
-                }.show()
-        }
-        action("Reset icon") {
-            draft.bitmap = null
-            draft.reset = true
-            render()
-        }
-        action("Reset label",last = true) { input.setText(item.original) }
-        fun control(name: String, primary: Boolean) = Button(this).apply {
-            text = name
-            isAllCaps = false
-            textSize = 16f
-            setPaddingRelative(dp(22),0,dp(22),0)
-            setTextColor(getColor(if (primary) R.color.ub_surface else R.color.ub_accent))
-            background = feedback(group(true,true).apply {
-                if (primary) setColor(getColor(R.color.ub_accent))
-            })
-            stateListAnimator = null
-            minHeight = dp(48)
-        }
-        save = control("Save",true).apply { setOnClickListener { commit() } }
-        body.addView(LinearLayout(this).apply {
-            gravity = Gravity.END
-            setPadding(0,dp(14),0,0)
-            addView(control("Cancel",false).apply { setOnClickListener { finish() } })
-            addView(save,LinearLayout.LayoutParams(-2,-2).apply { marginStart = dp(12) })
-        },-1,-2)
-        render()
-    }
-
-    private fun render() {
-        val version = ++requestId
-        val bitmap = draft.bitmap
-        val reset = draft.reset
-        save.isEnabled = false
+    LaunchedEffect(item, draftBitmap, resetIcon) {
+        val current = item ?: return@LaunchedEffect
         Executors.UI_HELPER_EXECUTOR.execute {
-            val result = runCatching { preview(item,bitmap,reset) }.getOrNull()
-            runOnUiThread {
-                if (isDestroyed || version != requestId) return@runOnUiThread
-                if (result == null) message("Could not load icon")
-                else {
-                    icon.setImageDrawable(result)
-                    save.isEnabled = true
-                }
-            }
+            val bmp = runCatching {
+                context.preview(current, draft = draftBitmap, reset = resetIcon, size = 192).toComposeBitmap(192)
+            }.getOrNull()
+            Executors.MAIN_EXECUTOR.execute { previewBitmap = bmp }
         }
     }
 
-    override fun onActivityResult(request: Int,result: Int,data: Intent?) {
-        super.onActivityResult(request,result,data)
-        if (request != 1 || result != RESULT_OK) return
-        val uri = data?.data ?: return
-        val version = ++requestId
-        if (::save.isInitialized) save.isEnabled = false
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
         Executors.UI_HELPER_EXECUTOR.execute {
-            val image = runCatching {
-                val src = ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver,uri)) { decoder,info,_ ->
-                    val factor = 192f/maxOf(info.size.width,info.size.height)
-                    decoder.setTargetSize(maxOf(1,(factor*info.size.width).toInt()),maxOf(1,(factor*info.size.height).toInt()))
+            val decoded = runCatching {
+                val src = ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+                    val factor = 192f / maxOf(info.size.width, info.size.height)
+                    decoder.setTargetSize(maxOf(1, (factor * info.size.width).toInt()), maxOf(1, (factor * info.size.height).toInt()))
                     decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 }
-                Bitmap.createBitmap(192,192,Bitmap.Config.ARGB_8888).also {
-                    Canvas(it).drawBitmap(src,(192-src.width)/2f,(192-src.height)/2f,null)
+                Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888).also {
+                    Canvas(it).drawBitmap(src, (192 - src.width) / 2f, (192 - src.height) / 2f, null)
                 }
             }.getOrNull()
-            runOnUiThread {
-                if (isDestroyed || version != requestId) return@runOnUiThread
-                if (image == null) message("Could not read image")
-                else { draft.bitmap = image; draft.reset = false }
-                if (::save.isInitialized) render()
+            Executors.MAIN_EXECUTOR.execute {
+                if (decoded == null) {
+                    Toast.makeText(context, "Could not read image", Toast.LENGTH_SHORT).show()
+                } else {
+                    draftBitmap = decoded
+                    resetIcon = false
+                }
             }
         }
     }
 
-    private fun commit() {
-        val label = draft.label?.trim()?.takeIf { it.isNotEmpty() && it != item.original }
-        val image = draft.bitmap
-        val reset = draft.reset
-        save.isEnabled = false
+    fun commit() {
+        val current = item ?: return
+        saving = true
+        val trimmed = labelText.trim().takeIf { it.isNotEmpty() && it != current.original }
+        val bmp = draftBitmap
+        val reset = resetIcon
         Executors.UI_HELPER_EXECUTOR.execute {
-            val file = image?.let { File(filesDir,"icon-${UUID.randomUUID()}.png") }
+            val file = bmp?.let { File(context.filesDir, "icon-${UUID.randomUUID()}.png") }
             try {
-                if (image != null && file != null) file.outputStream().use {
-                    check(image.compress(Bitmap.CompressFormat.PNG,100,it))
+                if (bmp != null && file != null) {
+                    file.outputStream().use { check(bmp.compress(Bitmap.CompressFormat.PNG, 100, it)) }
                 }
-                runOnUiThread {
-                    if (isFinishing || isDestroyed) { file?.delete(); return@runOnUiThread }
-                    val edit = prefs.edit().putString("ub_label_$key",label)
-                    if (file != null || reset) edit.putString("ub_image_$key",file?.name)
+                Executors.MAIN_EXECUTOR.execute {
+                    val edit = prefs.edit().putString("ub_label_$componentKey", trimmed)
+                    if (file != null || reset) edit.putString("ub_image_$componentKey", file?.name)
                     edit.apply()
-                    Custom.itemChanged(this,key)
-                    finish()
+                    Custom.itemChanged(context, componentKey)
+                    onClose()
                 }
             } catch (_: Exception) {
                 file?.delete()
-                runOnUiThread { save.isEnabled = true; message("Unable to save icon") }
+                Executors.MAIN_EXECUTOR.execute {
+                    saving = false
+                    Toast.makeText(context, "Unable to save icon", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
 
-    private fun message(text: String) = Toast.makeText(this,text,Toast.LENGTH_SHORT).show()
+    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = MaterialTheme.colorScheme.surface,
+        topBar = {
+            MediumFlexibleTopAppBar(
+                title = { Text("Edit icon & label", style = MaterialTheme.typography.headlineMediumEmphasized) },
+                navigationIcon = { ExpressiveBackButton(onClose) },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ),
+                scrollBehavior = scrollBehavior,
+            )
+        },
+    ) { innerPadding ->
+        val current = item
+        if (current == null) {
+            Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
+                ContainedLoadingIndicator()
+            }
+            return@Scaffold
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = innerPadding.calculateTopPadding() + 8.dp,
+                bottom = innerPadding.calculateBottomPadding() + 36.dp,
+            ),
+        ) {
+            // Live Preview Stage
+            item(key = "preview") {
+                Surface(
+                    shape = RoundedCornerShape(32.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 26.dp, horizontal = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(96.dp)
+                                .clip(RoundedCornerShape(28.dp))
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            previewBitmap?.let { bmp ->
+                                Image(bitmap = bmp, contentDescription = labelText, modifier = Modifier.size(72.dp))
+                            }
+                        }
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = labelText.trim().ifEmpty { current.original },
+                            style = MaterialTheme.typography.titleLargeEmphasized,
+                        )
+                        Text(
+                            text = "Original · ${current.original}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            item(key = "lbl_hdr") { ExpressiveSectionHeader("App label") }
+            item(key = "lbl_field") {
+                OutlinedTextField(
+                    value = labelText,
+                    onValueChange = { if (it.length <= 80) labelText = it },
+                    label = { Text("Display name") },
+                    placeholder = { Text(current.original) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            item(key = "act_hdr") { ExpressiveSectionHeader("Icon options") }
+            item(key = "act_group") {
+                val actions = buildList {
+                    add("Choose image from device" to { imagePicker.launch("image/*") })
+                    if (packs.isNotEmpty()) {
+                        add("Choose from installed icon pack" to { showPackSheet = true })
+                    }
+                    add("Reset icon to default" to {
+                        draftBitmap = null
+                        resetIcon = true
+                    })
+                    add("Reset label to original" to { labelText = current.original })
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    actions.forEachIndexed { idx, (title, act) ->
+                        ExpressiveSettingsRow(
+                            title = title,
+                            index = idx,
+                            count = actions.size,
+                            showChevron = true,
+                            onClick = act,
+                        )
+                    }
+                }
+            }
+
+            item(key = "buttons") {
+                Spacer(Modifier.height(22.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+                ) {
+                    OutlinedButton(
+                        onClick = onClose,
+                        shapes = ButtonDefaults.shapes(),
+                    ) { Text("Cancel") }
+                    Button(
+                        onClick = { commit() },
+                        enabled = !saving,
+                        shapes = ButtonDefaults.shapes(),
+                    ) { Text(if (saving) "Saving…" else "Save") }
+                }
+            }
+        }
+    }
+
+    if (showPackSheet && packs.isNotEmpty()) {
+        ExpressiveChoiceSheet(
+            title = "Choose from icon pack",
+            options = packs.mapIndexed { idx, (title, _) -> "$idx" to title },
+            selectedKey = "",
+            onDismiss = { showPackSheet = false },
+            onSelect = { idxStr ->
+                showPackSheet = false
+                val idx = idxStr.toIntOrNull() ?: return@ExpressiveChoiceSheet
+                val draw = packs.getOrNull(idx)?.second ?: return@ExpressiveChoiceSheet
+                val image = Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888)
+                draw.setBounds(0, 0, 192, 192)
+                draw.draw(Canvas(image))
+                draftBitmap = image
+                resetIcon = false
+            },
+        )
+    }
 }

@@ -3,6 +3,7 @@ package com.android.launcher3.util;
 import static android.content.Intent.ACTION_WALLPAPER_CHANGED;
 
 import static com.android.launcher3.util.Executors.UI_HELPER_EXECUTOR;
+import static com.android.launcher3.util.SimpleBroadcastReceiver.actionsFilter;
 
 import android.app.WallpaperManager;
 import android.content.Context;
@@ -14,6 +15,7 @@ import android.util.Log;
 import android.view.animation.Interpolator;
 
 import androidx.annotation.AnyThread;
+import androidx.annotation.WorkerThread;
 
 import com.android.app.animation.Interpolators;
 import com.android.launcher3.Utilities;
@@ -31,8 +33,8 @@ public class WallpaperOffsetInterpolator {
     // Don't use all the wallpaper for parallax until you have at least this many pages
     private static final int MIN_PARALLAX_PAGE_SPAN = 4;
 
-    private final SimpleBroadcastReceiver mWallpaperChangeReceiver =
-            new SimpleBroadcastReceiver(UI_HELPER_EXECUTOR, i -> onWallpaperChanged());
+    private final SimpleBroadcastReceiver mWallpaperChangeReceiver;
+    private final Context mContext;
     private final Workspace<?> mWorkspace;
     private final boolean mIsRtl;
     private final Handler mHandler;
@@ -45,7 +47,10 @@ public class WallpaperOffsetInterpolator {
     private int mNumScreens;
 
     public WallpaperOffsetInterpolator(Workspace<?> workspace) {
+        mContext = workspace.getContext();
         mWorkspace = workspace;
+        mWallpaperChangeReceiver = new SimpleBroadcastReceiver(
+                workspace.getContext(), UI_HELPER_EXECUTOR, i -> onWallpaperChanged());
         mIsRtl = Utilities.isRtl(workspace.getResources());
         mHandler = new OffsetHandler(workspace.getContext());
     }
@@ -97,6 +102,12 @@ public class WallpaperOffsetInterpolator {
         int endIndex = getNumPagesExcludingEmpty() - 1;
         final int leftPageIndex = mIsRtl ? endIndex : 0;
         final int rightPageIndex = mIsRtl ? 0 : endIndex;
+
+        if (!com.android.launcher3.Custom.wallpaperScrollEnabled(mWorkspace.getContext())) {
+            out[0] = 1;
+            out[1] = 2;
+            return;
+        }
 
         // Calculate the scroll range
         int leftPageScrollX = mWorkspace.getScrollForPage(leftPageIndex);
@@ -198,23 +209,24 @@ public class WallpaperOffsetInterpolator {
     public void setWindowToken(IBinder token) {
         mWindowToken = token;
         if (mWindowToken == null && mRegistered) {
-            mWallpaperChangeReceiver.unregisterReceiverSafely(mWorkspace.getContext());
+            mWallpaperChangeReceiver.close();
             mRegistered = false;
         } else if (mWindowToken != null && !mRegistered) {
             mWallpaperChangeReceiver.register(
-                    mWorkspace.getContext(), ACTION_WALLPAPER_CHANGED);
-            onWallpaperChanged();
+                    actionsFilter(ACTION_WALLPAPER_CHANGED),
+                    0 /* flags */,
+                    null /* permission */,
+                    this::onWallpaperChanged);
             mRegistered = true;
         }
     }
 
+    @WorkerThread
     private void onWallpaperChanged() {
-        UI_HELPER_EXECUTOR.execute(() -> {
-            // Updating the boolean on a background thread is fine as the assignments are atomic
-            mWallpaperIsLiveWallpaper = WallpaperManager.getInstance(mWorkspace.getContext())
-                    .getWallpaperInfo() != null;
-            updateOffset();
-        });
+        // Updating the boolean on a background thread is fine as the assignments are atomic
+        mWallpaperIsLiveWallpaper = WallpaperManager.getInstance(mContext)
+                .getWallpaperInfo() != null;
+        updateOffset();
     }
 
     private static final int MSG_START_ANIMATION = 1;

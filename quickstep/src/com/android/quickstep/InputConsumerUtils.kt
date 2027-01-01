@@ -16,22 +16,27 @@
 package com.android.quickstep
 
 import android.content.Context
+import android.hardware.display.DisplayManager
+import android.view.InputDevice
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import androidx.annotation.VisibleForTesting
-import com.android.launcher3.anim.AnimatedFloat
+import com.android.launcher3.Utilities.shouldEnableMouseInteractionChanges
+import com.android.launcher3.statehandlers.DesktopVisibilityController
 import com.android.launcher3.statemanager.BaseState
 import com.android.launcher3.statemanager.StatefulContainer
+import com.android.launcher3.taskbar.TaskbarApiProxy
 import com.android.launcher3.taskbar.TaskbarManager
 import com.android.launcher3.util.LockedUserState.Companion.get
 import com.android.quickstep.inputconsumers.AccessibilityInputConsumer
 import com.android.quickstep.inputconsumers.AssistantInputConsumer
 import com.android.quickstep.inputconsumers.BubbleBarInputConsumer
 import com.android.quickstep.inputconsumers.DeviceLockedInputConsumer
+import com.android.quickstep.inputconsumers.LauncherInputConsumer
+import com.android.quickstep.inputconsumers.LauncherWithoutFocusInputConsumer
 import com.android.quickstep.inputconsumers.NavHandleLongPressInputConsumer
 import com.android.quickstep.inputconsumers.OneHandedModeInputConsumer
 import com.android.quickstep.inputconsumers.OtherActivityInputConsumer
-import com.android.quickstep.inputconsumers.OverviewInputConsumer
-import com.android.quickstep.inputconsumers.OverviewWithoutFocusInputConsumer
 import com.android.quickstep.inputconsumers.ProgressDelegateInputConsumer
 import com.android.quickstep.inputconsumers.ResetGestureInputConsumer
 import com.android.quickstep.inputconsumers.ScreenPinnedInputConsumer
@@ -43,11 +48,12 @@ import com.android.quickstep.util.ActiveGestureLog
 import com.android.quickstep.util.ActiveGestureLog.CompoundString
 import com.android.quickstep.util.ActiveGestureProtoLogProxy
 import com.android.quickstep.views.RecentsViewContainer
+import com.android.quickstep.window.RecentsWindowManager
 import com.android.systemui.shared.system.InputChannelCompat
 import com.android.systemui.shared.system.InputMonitorCompat
 import com.android.wm.shell.Flags
+import com.android.wm.shell.shared.desktopmode.DesktopState
 import java.util.function.Consumer
-import java.util.function.Function
 
 /** Utility class for creating input consumers. */
 object InputConsumerUtils {
@@ -56,9 +62,8 @@ object InputConsumerUtils {
 
     @JvmStatic
     fun <S : BaseState<S>, T> newConsumer(
-        baseContext: Context,
-        tisContext: Context,
-        resetGestureInputConsumer: ResetGestureInputConsumer?,
+        context: Context,
+        userUnlocked: Boolean,
         overviewComponentObserver: OverviewComponentObserver,
         deviceState: RecentsAnimationDeviceState,
         previousGestureState: GestureState,
@@ -69,26 +74,34 @@ object InputConsumerUtils {
         onCompleteCallback: Consumer<OtherActivityInputConsumer>,
         inputEventReceiver: InputChannelCompat.InputEventReceiver,
         taskbarManager: TaskbarManager,
-        swipeUpProxyProvider: Function<GestureState?, AnimatedFloat?>,
         overviewCommandHelper: OverviewCommandHelper,
         event: MotionEvent,
+        rotationTouchHelper: RotationTouchHelper,
+        desktopState: DesktopState,
+        desktopVisibilityController: DesktopVisibilityController,
     ): InputConsumer where T : RecentsViewContainer, T : StatefulContainer<S> {
-        val tac = taskbarManager.currentActivityContext
+        val tac = taskbarManager.getTaskbarForDisplay(event.displayId)
         val bubbleControllers = tac?.bubbleControllers
         if (bubbleControllers != null && BubbleBarInputConsumer.isEventOnBubbles(tac, event)) {
             val consumer: InputConsumer =
-                BubbleBarInputConsumer(tisContext, bubbleControllers, inputMonitorCompat)
+                BubbleBarInputConsumer(
+                    context,
+                    tac.taskbarUiState,
+                    gestureState.displayId,
+                    bubbleControllers,
+                    inputMonitorCompat,
+                )
             logInputConsumerSelectionReason(
                 consumer,
                 newCompoundString("event is on bubbles, creating new input consumer"),
             )
             return consumer
         }
-        val progressProxy = swipeUpProxyProvider.apply(gestureState)
+        val progressProxy = deviceState.getSwipeUpProxy(gestureState)
         if (progressProxy != null) {
             val consumer: InputConsumer =
                 ProgressDelegateInputConsumer(
-                    tisContext,
+                    context,
                     taskAnimationManager,
                     gestureState,
                     inputMonitorCompat,
@@ -109,7 +122,7 @@ object InputConsumerUtils {
             if (gestureState.isTrackpadGesture) deviceState.canStartTrackpadGesture()
             else deviceState.canStartSystemGesture()
 
-        if (!get(tisContext).isUserUnlocked) {
+        if (!get(context).isUserUnlocked) {
             val reasonString = newCompoundString("device locked")
             val consumer =
                 if (canStartSystemGesture) {
@@ -117,17 +130,22 @@ object InputConsumerUtils {
                     // launched while device is locked even after exiting direct boot mode (e.g.
                     // camera).
                     createDeviceLockedInputConsumer(
-                        tisContext,
-                        resetGestureInputConsumer,
+                        context,
+                        userUnlocked,
+                        taskbarManager,
                         deviceState,
                         gestureState,
                         taskAnimationManager,
                         inputMonitorCompat,
                         reasonString.append("%scan start system gesture", SUBSTRING_PREFIX),
+                        rotationTouchHelper,
                     )
                 } else {
                     getDefaultInputConsumer(
-                        resetGestureInputConsumer,
+                        gestureState.displayId,
+                        userUnlocked,
+                        taskAnimationManager,
+                        taskbarManager,
                         reasonString.append("%scannot start system gesture", SUBSTRING_PREFIX),
                     )
                 }
@@ -148,8 +166,9 @@ object InputConsumerUtils {
                 )
             base =
                 newBaseConsumer<S, T>(
-                    tisContext,
-                    resetGestureInputConsumer,
+                    context,
+                    userUnlocked,
+                    taskbarManager,
                     overviewComponentObserver,
                     deviceState,
                     previousGestureState,
@@ -161,6 +180,9 @@ object InputConsumerUtils {
                     inputEventReceiver,
                     event,
                     reasonString,
+                    rotationTouchHelper,
+                    desktopState,
+                    desktopVisibilityController,
                 )
         } else {
             reasonString =
@@ -168,12 +190,23 @@ object InputConsumerUtils {
                     "cannot start system gesture and recents " +
                         "animation was not running, trying to use default input consumer"
                 )
-            base = getDefaultInputConsumer(resetGestureInputConsumer, reasonString)
+            base =
+                getDefaultInputConsumer(
+                    gestureState.displayId,
+                    userUnlocked,
+                    taskAnimationManager,
+                    taskbarManager,
+                    reasonString,
+                )
         }
         if (deviceState.isGesturalNavMode || gestureState.isTrackpadGesture) {
             handleOrientationSetup(base)
         }
-        if (deviceState.isFullyGesturalNavMode || gestureState.isTrackpadGesture) {
+        if (
+            deviceState.isFullyGesturalNavMode ||
+                gestureState.isTrackpadGesture ||
+                (tac?.isPrimaryDisplay == false)
+        ) {
             val reasonPrefix =
                 "device is in gesture navigation mode or 3-button mode with a trackpad gesture"
             if (deviceState.canTriggerAssistantAction(event)) {
@@ -186,7 +219,7 @@ object InputConsumerUtils {
                 )
                 base =
                     tryCreateAssistantInputConsumer(
-                        tisContext,
+                        context,
                         deviceState,
                         inputMonitorCompat,
                         base,
@@ -200,7 +233,7 @@ object InputConsumerUtils {
             if (tac != null && base !is AssistantInputConsumer) {
                 // Present always on large screen or on small screen w/ flag
                 val useTaskbarConsumer =
-                    (tac.deviceProfile.isTaskbarPresent &&
+                    (tac.deviceProfile.deviceProperties.taskbarConfiguration.isTaskbarPresent &&
                         !tac.isPhoneMode &&
                         !tac.isInStashedLauncherState)
                 if (canStartSystemGesture && useTaskbarConsumer) {
@@ -213,31 +246,38 @@ object InputConsumerUtils {
                     )
                     base =
                         TaskbarUnstashInputConsumer(
-                            tisContext,
                             base,
                             inputMonitorCompat,
-                            tac,
+                            TaskbarApiProxy(tac),
+                            context.getSystemService(DisplayManager::class.java),
                             overviewCommandHelper,
                             gestureState,
+                            ViewConfiguration.get(context).scaledTouchSlop,
                         )
+                    tac.addInputConsumerToCleanUp(base)
                 }
             }
-            if (Flags.enableBubblesLongPressNavHandle()) {
-                // Create bubbles input consumer before NavHandleLongPressInputConsumer.
-                // This allows for nav handle to fall back to bubbles.
-                if (deviceState.isBubblesExpanded) {
-                    reasonString =
-                        newCompoundString(reasonPrefix)
-                            .append(
-                                "%sbubbles expanded, trying to use default input consumer",
-                                SUBSTRING_PREFIX,
-                            )
-                    // Bubbles can handle home gesture itself.
-                    base = getDefaultInputConsumer(resetGestureInputConsumer, reasonString)
-                }
+            // Create bubbles input consumer before NavHandleLongPressInputConsumer.
+            // This allows for nav handle to fall back to bubbles.
+            if (deviceState.isBubblesExpanded) {
+                reasonString =
+                    newCompoundString(reasonPrefix)
+                        .append(
+                            "%sbubbles expanded, trying to use default input consumer",
+                            SUBSTRING_PREFIX,
+                        )
+                // Bubbles can handle home gesture itself.
+                base =
+                    getDefaultInputConsumer(
+                        gestureState.displayId,
+                        userUnlocked,
+                        taskAnimationManager,
+                        taskbarManager,
+                        reasonString,
+                    )
             }
 
-            val navHandle = tac?.navHandle ?: SystemUiProxy.INSTANCE[tisContext]
+            val navHandle = tac?.navHandle ?: SystemUiProxy.INSTANCE[context]
             if (
                 canStartSystemGesture &&
                     !previousGestureState.isRecentsAnimationRunning &&
@@ -256,27 +296,14 @@ object InputConsumerUtils {
                 reasonString.append("using NavHandleLongPressInputConsumer")
                 base =
                     NavHandleLongPressInputConsumer(
-                        tisContext,
+                        context,
                         base,
                         inputMonitorCompat,
                         deviceState,
                         navHandle,
                         gestureState,
                     )
-            }
-
-            if (!Flags.enableBubblesLongPressNavHandle()) {
-                // Continue overriding nav handle input consumer with bubbles
-                if (deviceState.isBubblesExpanded) {
-                    reasonString =
-                        newCompoundString(reasonPrefix)
-                            .append(
-                                "%sbubbles expanded, trying to use default input consumer",
-                                SUBSTRING_PREFIX,
-                            )
-                    // Bubbles can handle home gesture itself.
-                    base = getDefaultInputConsumer(resetGestureInputConsumer, reasonString)
-                }
+                tac?.addInputConsumerToCleanUp(base)
             }
 
             if (deviceState.isSystemUiDialogShowing) {
@@ -286,11 +313,17 @@ object InputConsumerUtils {
                             "%ssystem dialog is showing, using SysUiOverlayInputConsumer",
                             SUBSTRING_PREFIX,
                         )
-                base = SysUiOverlayInputConsumer(baseContext, deviceState, inputMonitorCompat)
+                base =
+                    SysUiOverlayInputConsumer(
+                        context,
+                        gestureState.displayId,
+                        deviceState,
+                        inputMonitorCompat,
+                    )
             }
 
             if (
-                gestureState.isTrackpadGesture &&
+                gestureState.isThreeFingerTrackpadGesture &&
                     canStartSystemGesture &&
                     !previousGestureState.isRecentsAnimationRunning
             ) {
@@ -300,7 +333,14 @@ object InputConsumerUtils {
                             "%sTrackpad 3-finger gesture, using TrackpadStatusBarInputConsumer",
                             SUBSTRING_PREFIX,
                         )
-                base = TrackpadStatusBarInputConsumer(baseContext, base, inputMonitorCompat)
+                base =
+                    TrackpadStatusBarInputConsumer(
+                        context,
+                        gestureState.displayId,
+                        base,
+                        inputMonitorCompat,
+                        deviceState,
+                    )
             }
 
             if (deviceState.isScreenPinningActive) {
@@ -312,7 +352,7 @@ object InputConsumerUtils {
                         )
                 // Note: we only allow accessibility to wrap this, and it replaces the previous
                 // base input consumer (which should be NO_OP anyway since topTaskLocked == true).
-                base = ScreenPinnedInputConsumer(tisContext, gestureState)
+                base = ScreenPinnedInputConsumer(context, gestureState)
             }
 
             if (deviceState.canTriggerOneHandedAction(event)) {
@@ -323,7 +363,14 @@ object InputConsumerUtils {
                     reasonPrefix,
                     SUBSTRING_PREFIX,
                 )
-                base = OneHandedModeInputConsumer(tisContext, deviceState, base, inputMonitorCompat)
+                base =
+                    OneHandedModeInputConsumer(
+                        context,
+                        gestureState.displayId,
+                        deviceState,
+                        base,
+                        inputMonitorCompat,
+                    )
             }
 
             if (deviceState.isAccessibilityMenuAvailable) {
@@ -335,11 +382,12 @@ object InputConsumerUtils {
                 )
                 base =
                     AccessibilityInputConsumer(
-                        tisContext,
+                        context,
+                        gestureState.displayId,
                         deviceState,
-                        gestureState,
                         base,
                         inputMonitorCompat,
+                        rotationTouchHelper,
                     )
             }
         } else {
@@ -351,7 +399,14 @@ object InputConsumerUtils {
                             "%sscreen pinning is active, trying to use default input consumer",
                             SUBSTRING_PREFIX,
                         )
-                base = getDefaultInputConsumer(resetGestureInputConsumer, reasonString)
+                base =
+                    getDefaultInputConsumer(
+                        gestureState.displayId,
+                        userUnlocked,
+                        taskAnimationManager,
+                        taskbarManager,
+                        reasonString,
+                    )
             }
 
             if (deviceState.canTriggerOneHandedAction(event)) {
@@ -362,7 +417,14 @@ object InputConsumerUtils {
                     reasonPrefix,
                     SUBSTRING_PREFIX,
                 )
-                base = OneHandedModeInputConsumer(tisContext, deviceState, base, inputMonitorCompat)
+                base =
+                    OneHandedModeInputConsumer(
+                        context,
+                        gestureState.displayId,
+                        deviceState,
+                        base,
+                        inputMonitorCompat,
+                    )
             }
         }
         logInputConsumerSelectionReason(base, reasonString)
@@ -381,7 +443,7 @@ object InputConsumerUtils {
             context,
             deviceState,
             inputMonitorCompat,
-            InputConsumer.NO_OP,
+            InputConsumer.createNoOpInputConsumer(gestureState.displayId),
             gestureState,
             motionEvent,
             CompoundString.NO_OP,
@@ -420,7 +482,8 @@ object InputConsumerUtils {
     @JvmStatic
     fun <S : BaseState<S>, T> newBaseConsumer(
         context: Context,
-        resetGestureInputConsumer: ResetGestureInputConsumer?,
+        userUnlocked: Boolean,
+        taskbarManager: TaskbarManager,
         overviewComponentObserver: OverviewComponentObserver,
         deviceState: RecentsAnimationDeviceState,
         previousGestureState: GestureState,
@@ -432,12 +495,16 @@ object InputConsumerUtils {
         inputEventReceiver: InputChannelCompat.InputEventReceiver,
         event: MotionEvent,
         reasonString: CompoundString,
+        rotationTouchHelper: RotationTouchHelper,
+        desktopState: DesktopState,
+        desktopVisibilityController: DesktopVisibilityController,
     ): InputConsumer where T : RecentsViewContainer, T : StatefulContainer<S> {
         if (deviceState.isKeyguardShowingOccluded) {
             // This handles apps showing over the lockscreen (e.g. camera)
             return createDeviceLockedInputConsumer(
                 context,
-                resetGestureInputConsumer,
+                userUnlocked,
+                taskbarManager,
                 deviceState,
                 gestureState,
                 taskAnimationManager,
@@ -447,15 +514,17 @@ object InputConsumerUtils {
                         "trying to use device locked input consumer",
                     SUBSTRING_PREFIX,
                 ),
+                rotationTouchHelper,
             )
         }
 
         reasonString.append("%skeyguard is not showing occluded", SUBSTRING_PREFIX)
 
         val runningTask = gestureState.runningTask
-        // Use overview input consumer for sharesheets on top of home.
-        val forceOverviewInputConsumer =
-            gestureState.getContainerInterface<S, T>().isStarted() &&
+        val containerInterface = gestureState.getContainerInterface<S, T>()
+        // Use launcher input consumer for sharesheets on top of home.
+        val forceLauncherInputConsumer =
+            containerInterface.isStarted() &&
                 runningTask != null &&
                 runningTask.isRootChooseActivity
 
@@ -475,71 +544,97 @@ object InputConsumerUtils {
         val previousGestureAnimatedToLauncher =
             (previousGestureState.isRunningAnimationToLauncher ||
                 deviceState.isPredictiveBackToHomeInProgress)
+
+        // If a task fragment within Launcher is resumed (-1 page)
+        val launcherChildActivityResumed =
+            runningTask?.isHomeTask == true &&
+                !previousGestureState.isRecentsAnimationRunning &&
+                overviewComponentObserver.isHomeAndOverviewSame &&
+                containerInterface.isLauncherOverlayShowing
+
         // with shell-transitions, home is resumed during recents animation, so
         // explicitly check against recents animation too.
+        // Home is always running and is resumed when home shows behind desktop, so check whether
+        // running task is home in that case.
         val launcherResumedThroughShellTransition =
-            (gestureState.getContainerInterface<S, T>().isResumed() &&
-                !previousGestureState.isRecentsAnimationRunning)
-        // If a task fragment within Launcher is resumed
-        val launcherChildActivityResumed =
-            (com.android.launcher3.Flags.useActivityOverlay() &&
-                runningTask != null &&
-                runningTask.isHomeTask &&
-                overviewComponentObserver.isHomeAndOverviewSame &&
-                !launcherResumedThroughShellTransition &&
-                !previousGestureState.isRecentsAnimationRunning)
+            when {
+                !containerInterface.isResumed() -> false
+                previousGestureState.isRecentsAnimationRunning -> false
+                // Forcibly use LauncherInputConsumer when home is hidden behind desktop
+                desktopVisibilityController.isInDesktopModeAndNotInOverview(
+                    gestureState.displayId
+                ) && !desktopState.shouldShowHomeBehindDesktop -> true
+                // Check launcherChildActivityResumed so that we don't override it below
+                launcherChildActivityResumed -> false
+                else -> runningTask?.isHomeTask == true
+            }
 
-        return if (gestureState.getContainerInterface<S, T>().isInLiveTileMode()) {
-            createOverviewInputConsumer<S, T>(
-                resetGestureInputConsumer,
+        return if (containerInterface.isInLiveTileMode()) {
+            createLauncherInputConsumer<S, T>(
+                userUnlocked,
+                taskAnimationManager,
+                taskbarManager,
                 deviceState,
                 inputMonitorCompat,
                 previousGestureState,
                 gestureState,
                 event,
                 reasonString.append(
-                    "%sis in live tile mode, trying to use overview input consumer",
+                    "%sis in live tile mode, trying to use launcher input consumer",
                     SUBSTRING_PREFIX,
                 ),
             )
         } else if (runningTask == null) {
             getDefaultInputConsumer(
-                resetGestureInputConsumer,
+                gestureState.displayId,
+                userUnlocked,
+                taskAnimationManager,
+                taskbarManager,
                 reasonString.append("%srunning task == null", SUBSTRING_PREFIX),
             )
         } else if (
             previousGestureAnimatedToLauncher ||
                 launcherResumedThroughShellTransition ||
-                forceOverviewInputConsumer
+                forceLauncherInputConsumer
         ) {
-            createOverviewInputConsumer<S, T>(
-                resetGestureInputConsumer,
+            createLauncherInputConsumer<S, T>(
+                userUnlocked,
+                taskAnimationManager,
+                taskbarManager,
                 deviceState,
                 inputMonitorCompat,
                 previousGestureState,
                 gestureState,
                 event,
-                reasonString.append(
-                    if (previousGestureAnimatedToLauncher)
-                        ("%sprevious gesture animated to launcher, " +
-                            "trying to use overview input consumer")
-                    else
-                        (if (launcherResumedThroughShellTransition)
-                            ("%slauncher resumed through a shell transition, " +
-                                "trying to use overview input consumer")
-                        else
-                            ("%sforceOverviewInputConsumer == true, " +
-                                "trying to use overview input consumer")),
-                    SUBSTRING_PREFIX,
-                ),
+                reasonString
+                    .append(
+                        if (previousGestureAnimatedToLauncher)
+                            (if (previousGestureState.isRunningAnimationToLauncher)
+                                "%sprevious gesture is still animating to launcher"
+                            else "%spredictive back animation is still in progress")
+                        else if (launcherResumedThroughShellTransition)
+                            "%slauncher resumed through a shell transition"
+                        else "%sforceLauncherInputConsumer == true",
+                        SUBSTRING_PREFIX,
+                    )
+                    .append(", trying to use launcher input consumer"),
             )
-        } else if (deviceState.isGestureBlockedTask(runningTask) || launcherChildActivityResumed) {
+        } else if (
+            deviceState.isGestureBlockedTask(runningTask) ||
+                launcherChildActivityResumed ||
+                ignoreNonTrackpadMouseEvent(context, gestureState, event)
+        ) {
             getDefaultInputConsumer(
-                resetGestureInputConsumer,
+                gestureState.displayId,
+                userUnlocked,
+                taskAnimationManager,
+                taskbarManager,
                 reasonString.append(
                     if (launcherChildActivityResumed)
                         "%sis launcher child-task, trying to use default input consumer"
-                    else "%sis gesture-blocked task, trying to use default input consumer",
+                    else if (deviceState.isGestureBlockedTask(runningTask))
+                        "%sis gesture-blocked task, trying to use default input consumer"
+                    else "%sis non trackpad mouse event, trying to use default input consumer",
                     SUBSTRING_PREFIX,
                 ),
             )
@@ -556,18 +651,22 @@ object InputConsumerUtils {
                 inputEventReceiver,
                 gestureState,
                 event,
+                runningTask.isHomeTask,
+                rotationTouchHelper,
             )
         }
     }
 
     private fun createDeviceLockedInputConsumer(
         context: Context,
-        resetGestureInputConsumer: ResetGestureInputConsumer?,
+        userUnlocked: Boolean,
+        taskbarManager: TaskbarManager,
         deviceState: RecentsAnimationDeviceState,
         gestureState: GestureState,
         taskAnimationManager: TaskAnimationManager,
         inputMonitorCompat: InputMonitorCompat,
         reasonString: CompoundString,
+        rotationTouchHelper: RotationTouchHelper,
     ): InputConsumer {
         return if (
             (deviceState.isFullyGesturalNavMode || gestureState.isTrackpadGesture) &&
@@ -584,10 +683,14 @@ object InputConsumerUtils {
                 taskAnimationManager,
                 gestureState,
                 inputMonitorCompat,
+                rotationTouchHelper,
             )
         } else {
             getDefaultInputConsumer(
-                resetGestureInputConsumer,
+                gestureState.displayId,
+                userUnlocked,
+                taskAnimationManager,
+                taskbarManager,
                 reasonString.append(
                     if (deviceState.isFullyGesturalNavMode || gestureState.isTrackpadGesture)
                         "%srunning task == null, trying to use default input consumer"
@@ -600,8 +703,10 @@ object InputConsumerUtils {
         }
     }
 
-    private fun <S : BaseState<S>, T> createOverviewInputConsumer(
-        resetGestureInputConsumer: ResetGestureInputConsumer?,
+    private fun <S : BaseState<S>, T> createLauncherInputConsumer(
+        userUnlocked: Boolean,
+        taskAnimationManager: TaskAnimationManager,
+        taskbarManager: TaskbarManager,
         deviceState: RecentsAnimationDeviceState,
         inputMonitorCompat: InputMonitorCompat,
         previousGestureState: GestureState,
@@ -609,10 +714,14 @@ object InputConsumerUtils {
         event: MotionEvent,
         reasonString: CompoundString,
     ): InputConsumer where T : RecentsViewContainer, T : StatefulContainer<S> {
+        val containerInterface = gestureState.getContainerInterface<S, T>()!!
         val container: T =
-            gestureState.getContainerInterface<S, T>().getCreatedContainer()
+            containerInterface.getCreatedContainer()
                 ?: return getDefaultInputConsumer(
-                    resetGestureInputConsumer,
+                    gestureState.displayId,
+                    userUnlocked,
+                    taskAnimationManager,
+                    taskbarManager,
                     reasonString.append(
                         "%sactivity == null, trying to use default input consumer",
                         SUBSTRING_PREFIX,
@@ -624,24 +733,24 @@ object InputConsumerUtils {
         val isPreviousGestureAnimatingToLauncher =
             (previousGestureState.isRunningAnimationToLauncher ||
                 deviceState.isPredictiveBackToHomeInProgress)
-        val isInLiveTileMode: Boolean =
-            gestureState.getContainerInterface<S, T>().isInLiveTileMode()
+        val isInLiveTileMode: Boolean = containerInterface.isInLiveTileMode()
 
         reasonString.append(
             if (hasWindowFocus) "%sactivity has window focus"
-            else
-                (if (isPreviousGestureAnimatingToLauncher)
+            else if (isPreviousGestureAnimatingToLauncher)
+                (if (previousGestureState.isRunningAnimationToLauncher)
                     "%sprevious gesture is still animating to launcher"
-                else if (isInLiveTileMode) "%sdevice is in live mode"
-                else "%sall overview focus conditions failed"),
+                else "%spredictive back animation is still in progress")
+            else if (isInLiveTileMode) "%sdevice is in live mode"
+            else "%sall overview focus conditions failed",
             SUBSTRING_PREFIX,
         )
         return if (hasWindowFocus || isPreviousGestureAnimatingToLauncher || isInLiveTileMode) {
             reasonString.append(
-                "%soverview should have focus, using OverviewInputConsumer",
+                "%soverview should have focus, using LauncherInputConsumer",
                 SUBSTRING_PREFIX,
             )
-            OverviewInputConsumer(
+            LauncherInputConsumer(
                 gestureState,
                 container,
                 inputMonitorCompat,
@@ -649,39 +758,50 @@ object InputConsumerUtils {
             )
         } else {
             reasonString.append(
-                "%soverview shouldn't have focus, using OverviewWithoutFocusInputConsumer",
+                "%soverview shouldn't have focus, using LauncherWithoutFocusInputConsumer",
                 SUBSTRING_PREFIX,
             )
             val disableHorizontalSwipe = deviceState.isInExclusionRegion(event)
-            OverviewWithoutFocusInputConsumer(
+            LauncherWithoutFocusInputConsumer(
                 container.asContext(),
                 deviceState,
                 gestureState,
                 inputMonitorCompat,
+                taskAnimationManager,
                 disableHorizontalSwipe,
             )
         }
     }
 
     /** Returns the [ResetGestureInputConsumer] if user is unlocked, else NO_OP. */
-    private fun getDefaultInputConsumer(
-        resetGestureInputConsumer: ResetGestureInputConsumer?,
+    @JvmStatic
+    fun getDefaultInputConsumer(
+        displayId: Int,
+        userUnlocked: Boolean,
+        taskAnimationManager: TaskAnimationManager?,
+        taskbarManager: TaskbarManager?,
         reasonString: CompoundString,
     ): InputConsumer {
-        return if (resetGestureInputConsumer != null) {
+        return if (userUnlocked && taskAnimationManager != null && taskbarManager != null) {
             reasonString.append(
-                "%smResetGestureInputConsumer initialized, using ResetGestureInputConsumer",
+                "%sResetGestureInputConsumer available, using ResetGestureInputConsumer",
                 SUBSTRING_PREFIX,
             )
-            resetGestureInputConsumer
+            ResetGestureInputConsumer(displayId, taskAnimationManager) {
+                taskbarManager.getTaskbarForDisplay(displayId)
+            }
         } else {
             reasonString.append(
-                "%smResetGestureInputConsumer not initialized, using no-op input consumer",
+                "%s${
+                    if (userUnlocked) "user is locked"
+                    else if (taskAnimationManager == null) "taskAnimationManager is null"
+                    else "taskbarManager is null"
+                }, using no-op input consumer",
                 SUBSTRING_PREFIX,
             )
-            // mResetGestureInputConsumer isn't initialized until onUserUnlocked(), so reset to
+            // ResetGestureInputConsumer isn't available until onUserUnlocked(), so reset to
             // NO_OP until then (we never want these to be null).
-            InputConsumer.NO_OP
+            InputConsumer.createNoOpInputConsumer(displayId)
         }
     }
 
@@ -696,13 +816,16 @@ object InputConsumerUtils {
         inputEventReceiver: InputChannelCompat.InputEventReceiver,
         gestureState: GestureState,
         event: MotionEvent,
+        isHomeTask: Boolean,
+        rotationTouchHelper: RotationTouchHelper,
     ): InputConsumer where T : RecentsViewContainer, T : StatefulContainer<S> {
+        val containerInterface = gestureState.getContainerInterface<S, T>()
         val shouldDefer =
             (!overviewComponentObserver.isHomeAndOverviewSame ||
-                gestureState
-                    .getContainerInterface<S, T>()
-                    .deferStartingActivity(deviceState, event))
-        val disableHorizontalSwipe = deviceState.isInExclusionRegion(event)
+                containerInterface.deferStartingActivity(deviceState, event))
+        val disableHorizontalSwipe =
+            deviceState.isInExclusionRegion(event) &&
+                (containerInterface.getCreatedContainer() !is RecentsWindowManager || !isHomeTask)
         return OtherActivityInputConsumer(
             /* base= */ context,
             deviceState,
@@ -714,6 +837,7 @@ object InputConsumerUtils {
             inputEventReceiver,
             disableHorizontalSwipe,
             swipeUpHandlerFactory,
+            rotationTouchHelper,
         )
     }
 
@@ -738,6 +862,16 @@ object InputConsumerUtils {
     ): Boolean {
         return (com.android.launcher3.Flags.ignoreThreeFingerTrackpadForNavHandleLongPress() &&
             gestureState.isThreeFingerTrackpadGesture)
+    }
+
+    private fun ignoreNonTrackpadMouseEvent(
+        context: Context,
+        gestureState: GestureState,
+        event: MotionEvent,
+    ): Boolean {
+        return shouldEnableMouseInteractionChanges(context) &&
+            !gestureState.isTrackpadGesture() &&
+            event.isFromSource(InputDevice.SOURCE_MOUSE)
     }
 
     private fun handleOrientationSetup(baseInputConsumer: InputConsumer) {

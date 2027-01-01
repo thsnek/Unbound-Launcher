@@ -17,6 +17,7 @@ package com.android.quickstep;
 
 import android.annotation.TargetApi;
 import android.os.Build;
+import android.view.Display;
 import android.view.InputEvent;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -25,13 +26,13 @@ import android.view.MotionEvent;
 public interface InputConsumer {
 
     int TYPE_NO_OP = 1 << 0;
-    int TYPE_OVERVIEW = 1 << 1;
+    int TYPE_LAUNCHER = 1 << 1;
     int TYPE_OTHER_ACTIVITY = 1 << 2;
     int TYPE_ASSISTANT = 1 << 3;
     int TYPE_DEVICE_LOCKED = 1 << 4;
     int TYPE_ACCESSIBILITY = 1 << 5;
     int TYPE_SCREEN_PINNED = 1 << 6;
-    int TYPE_OVERVIEW_WITHOUT_FOCUS = 1 << 7;
+    int TYPE_LAUNCHER_WITHOUT_FOCUS = 1 << 7;
     int TYPE_RESET_GESTURE = 1 << 8;
     int TYPE_PROGRESS_DELEGATE = 1 << 9;
     int TYPE_SYSUI_OVERLAY = 1 << 10;
@@ -44,13 +45,13 @@ public interface InputConsumer {
 
     String[] NAMES = new String[] {
            "TYPE_NO_OP",                    // 0
-            "TYPE_OVERVIEW",                // 1
+            "TYPE_LAUNCHER",                // 1
             "TYPE_OTHER_ACTIVITY",          // 2
             "TYPE_ASSISTANT",               // 3
             "TYPE_DEVICE_LOCKED",           // 4
             "TYPE_ACCESSIBILITY",           // 5
             "TYPE_SCREEN_PINNED",           // 6
-            "TYPE_OVERVIEW_WITHOUT_FOCUS",  // 7
+            "TYPE_LAUNCHER_WITHOUT_FOCUS",  // 7
             "TYPE_RESET_GESTURE",           // 8
             "TYPE_PROGRESS_DELEGATE",       // 9
             "TYPE_SYSUI_OVERLAY",           // 10
@@ -62,9 +63,25 @@ public interface InputConsumer {
             "TYPE_BUBBLE_BAR",              // 16
     };
 
-    InputConsumer NO_OP = () -> TYPE_NO_OP;
+    InputConsumer DEFAULT_NO_OP = createNoOpInputConsumer(Display.DEFAULT_DISPLAY);
+
+    static InputConsumer createNoOpInputConsumer(int displayId) {
+        return new InputConsumer() {
+            @Override
+            public int getType() {
+                return TYPE_NO_OP;
+            }
+
+            @Override
+            public int getDisplayId() {
+                return displayId;
+            }
+        };
+    }
 
     int getType();
+
+    int getDisplayId();
 
     /**
      * Returns true if the user has crossed the threshold for it to be an explicit action.
@@ -76,7 +93,7 @@ public interface InputConsumer {
     /**
      * Returns true if the lifecycle of this input consumer is detached from the normal gesture
      * down/up flow. If so, it is the responsibility of the input consumer to call back to
-     * {@link TouchInteractionService#onConsumerInactive(InputConsumer)} after the consumer is
+     * {@link TouchInteractionHandler#onConsumerInactive(InputConsumer)} after the consumer is
      * finished.
      */
     default boolean isConsumerDetachedFromGesture() {

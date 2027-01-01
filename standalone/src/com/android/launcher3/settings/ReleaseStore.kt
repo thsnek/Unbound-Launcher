@@ -25,7 +25,11 @@ class UpdateCleanup : BroadcastReceiver() {
 internal data class Release(val version: String, val code: Long, val bytes: Long,
                             val url: String, val digest: String, val notes: String)
 
-internal const val REPO = "thsnek/android_packages_apps_Trebuchet"
+internal const val REPO = "thsnek/Unbound-Launcher"
+internal val ALLOWED_DOWNLOAD_PREFIXES = listOf(
+    "https://github.com/$REPO/releases/download/",
+    "https://github.com/thsnek/android_packages_apps_Trebuchet/releases/download/"
+)
 
 // Public release contract: one universal APK, version and Android versionCode in its name.
 // A future build can append -minNN before the extension to raise the SDK floor.
@@ -35,6 +39,8 @@ internal fun latest(data: JSONArray, sdk: Int): Release? {
     for (i in 0 until data.length()) {
         val r = data.getJSONObject(i)
         if (r.optBoolean("draft")) continue
+        val tag = r.optString("tag_name")
+        if (tag.startsWith("core-")) continue
         val assets = r.getJSONArray("assets")
         for (j in 0 until assets.length()) {
             val asset = assets.getJSONObject(j)
@@ -46,7 +52,7 @@ internal fun latest(data: JSONArray, sdk: Int): Release? {
             val digest = asset.optString("digest")
             val bytes = asset.optLong("size")
             if (asset.optString("state") != "uploaded" || bytes <= 0 ||
-                !url.startsWith("https://github.com/$REPO/releases/download/") ||
+                ALLOWED_DOWNLOAD_PREFIXES.none { url.startsWith(it) } ||
                 !url.endsWith("/$name") || !digest.matches(Regex("sha256:[a-f0-9]{64}"))) continue
             best = Release(version,code,bytes,url,digest.substringAfter(':'),r.optString("body").orEmpty())
         }

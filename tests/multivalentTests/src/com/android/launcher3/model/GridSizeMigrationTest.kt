@@ -16,38 +16,44 @@
 package com.android.launcher3.model
 
 import android.content.ContentValues
-import android.content.Context
 import android.content.Intent
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.graphics.Point
 import android.os.Process
-import android.platform.test.annotations.DisableFlags
-import android.platform.test.annotations.EnableFlags
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.SmallTest
-import com.android.launcher3.Flags
 import com.android.launcher3.InvariantDeviceProfile
 import com.android.launcher3.LauncherPrefs
 import com.android.launcher3.LauncherPrefs.Companion.WORKSPACE_SIZE
 import com.android.launcher3.LauncherSettings.Favorites.*
-import com.android.launcher3.model.GridSizeMigrationDBController.DbReader
+import com.android.launcher3.WorkspaceLayoutManager.FIRST_SCREEN_ID
+import com.android.launcher3.dagger.LauncherAppComponent
+import com.android.launcher3.model.GridSizeMigrationTest.FirstRowModule
+import com.android.launcher3.model.data.ItemInfo
 import com.android.launcher3.pm.UserCache
 import com.android.launcher3.provider.LauncherDbUtils
-import com.android.launcher3.util.LauncherModelHelper
+import com.android.launcher3.util.SandboxApplication
+import com.android.tools.dagger.mutation.annotations.MutatedComponent
 import com.google.common.truth.Truth.assertThat
+import dagger.Module
+import dagger.Provides
+import dagger.multibindings.ElementsIntoSet
+import javax.inject.Named
 import org.junit.After
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /** Unit tests for [GridSizeMigrationDBController, GridSizeMigrationLogic] */
 @SmallTest
 @RunWith(AndroidJUnit4::class)
+@MutatedComponent(target = LauncherAppComponent::class, installModules = [FirstRowModule::class])
 class GridSizeMigrationTest {
 
-    private lateinit var modelHelper: LauncherModelHelper
-    private lateinit var context: Context
+    @get:Rule val context = SandboxApplication().withModelDependency()
+
     private lateinit var idp: InvariantDeviceProfile
     private lateinit var dbHelper: DatabaseHelper
     private lateinit var db: SQLiteDatabase
@@ -64,14 +70,8 @@ class GridSizeMigrationTest {
 
     @Before
     fun setUp() {
-        modelHelper = LauncherModelHelper()
-        context = modelHelper.sandboxContext
-        dbHelper =
-            DatabaseHelper(
-                context,
-                null,
-                UserCache.INSTANCE.get(context)::getSerialNumberForUser,
-            ) {}
+        context.initDaggerComponent(mutatedComponentBuilder())
+        dbHelper = DatabaseHelper(context, null) {}
         db = dbHelper.writableDatabase
 
         idp = InvariantDeviceProfile.INSTANCE[context]
@@ -83,24 +83,10 @@ class GridSizeMigrationTest {
     @After
     fun tearDown() {
         db.close()
-        modelHelper.destroy()
-    }
-
-    @Test
-    @Throws(Exception::class)
-    @EnableFlags(Flags.FLAG_GRID_MIGRATION_REFACTOR)
-    fun testMigrationRefactorFlagOn() {
-        testMigration()
-    }
-
-    @Test
-    @Throws(Exception::class)
-    @DisableFlags(Flags.FLAG_GRID_MIGRATION_REFACTOR)
-    fun testMigrationRefactorFlagOff() {
-        testMigration()
     }
 
     /** Old migration logic, should be modified once is not needed anymore */
+    @Test
     @Throws(Exception::class)
     fun testMigration() {
         // Src Hotseat icons
@@ -130,34 +116,23 @@ class GridSizeMigrationTest {
         idp.numRows = 4
         val srcReader = DbReader(db, TMP_TABLE, context)
         val destReader = DbReader(db, TABLE_NAME, context)
-        if (Flags.gridMigrationRefactor()) {
-            var gridSizeMigrationLogic = GridSizeMigrationLogic()
-            val idsInUse = mutableListOf<Int>()
-            gridSizeMigrationLogic.migrateHotseat(
-                idp.numDatabaseHotseatIcons,
-                srcReader,
-                destReader,
-                dbHelper,
-                idsInUse,
-            )
-            gridSizeMigrationLogic.migrateWorkspace(
-                srcReader,
-                destReader,
-                dbHelper,
-                Point(idp.numColumns, idp.numRows),
-                idsInUse,
-            )
-        } else {
-            GridSizeMigrationDBController.migrate(
-                dbHelper,
-                srcReader,
-                destReader,
-                idp.numDatabaseHotseatIcons,
-                Point(idp.numColumns, idp.numRows),
-                DeviceGridState(context),
-                DeviceGridState(idp),
-            )
-        }
+        var gridSizeMigrationLogic = context.appComponent.createNewGridSizeMigrationLogic()
+        val idsInUse = mutableListOf<Int>()
+        gridSizeMigrationLogic.migrateHotseat(
+            5,
+            idp.numDatabaseHotseatIcons,
+            srcReader,
+            destReader,
+            dbHelper,
+            idsInUse,
+        )
+        gridSizeMigrationLogic.migrateWorkspace(
+            srcReader,
+            destReader,
+            dbHelper,
+            Point(idp.numColumns, idp.numRows),
+            idsInUse,
+        )
 
         // Check hotseat items
         var c =
@@ -223,21 +198,8 @@ class GridSizeMigrationTest {
         assertThat(locMap[testPackage9]).isEqualTo(Point(0, 2))
     }
 
-    @Test
-    @Throws(Exception::class)
-    @EnableFlags(Flags.FLAG_GRID_MIGRATION_REFACTOR)
-    fun testMigrationBackAndForthRefactorFlagOn() {
-        testMigrationBackAndForth()
-    }
-
-    @Test
-    @Throws(Exception::class)
-    @DisableFlags(Flags.FLAG_GRID_MIGRATION_REFACTOR)
-    fun testMigrationBackAndForthRefactorFlagOff() {
-        testMigrationBackAndForth()
-    }
-
     /** Old migration logic, should be modified once is not needed anymore */
+    @Test
     @Throws(Exception::class)
     fun testMigrationBackAndForth() {
         // Hotseat items in grid A
@@ -273,34 +235,15 @@ class GridSizeMigrationTest {
         val readerGridA = DbReader(db, TMP_TABLE, context)
         val readerGridB = DbReader(db, TABLE_NAME, context)
         // migrate from A -> B
-        if (Flags.gridMigrationRefactor()) {
-            var gridSizeMigrationLogic = GridSizeMigrationLogic()
-            val idsInUse = mutableListOf<Int>()
-            gridSizeMigrationLogic.migrateHotseat(
-                idp.numDatabaseHotseatIcons,
-                readerGridA,
-                readerGridB,
-                dbHelper,
-                idsInUse,
-            )
-            gridSizeMigrationLogic.migrateWorkspace(
-                readerGridA,
-                readerGridB,
-                dbHelper,
-                Point(idp.numColumns, idp.numRows),
-                idsInUse,
-            )
-        } else {
-            GridSizeMigrationDBController.migrate(
-                dbHelper,
-                readerGridA,
-                readerGridB,
-                idp.numDatabaseHotseatIcons,
-                Point(idp.numColumns, idp.numRows),
-                DeviceGridState(context),
-                DeviceGridState(idp),
-            )
-        }
+        migrateGrid(
+            dbHelper,
+            readerGridA,
+            readerGridB,
+            5,
+            idp.numDatabaseHotseatIcons,
+            idp.numColumns,
+            idp.numRows,
+        )
 
         // Check hotseat items in grid B
         var c =
@@ -317,8 +260,8 @@ class GridSizeMigrationTest {
         // 2 1 3 4
         verifyHotseat(
             c,
-            idp,
             mutableListOf(testPackage2, testPackage1, testPackage3, testPackage4).toList(),
+            4,
         )
 
         // Check workspace items in grid B
@@ -348,7 +291,7 @@ class GridSizeMigrationTest {
         addItem(ITEM_TYPE_APPLICATION, 0, CONTAINER_DESKTOP, 0, 2, testPackage9)
 
         // migrate from B -> A
-        migrateGrid(dbHelper, readerGridB, readerGridA, 5, 5, 5)
+        migrateGrid(dbHelper, readerGridB, readerGridA, 4, 5, 5, 5)
 
         // Check hotseat items in grid A
         c =
@@ -362,11 +305,12 @@ class GridSizeMigrationTest {
                 null,
             ) ?: throw IllegalStateException()
         // Expected hotseat items in grid A
-        // 1 2 _ 3 4
+        // 1 2 4 3 4
         verifyHotseat(
             c,
-            idp,
-            mutableListOf(testPackage1, testPackage2, null, testPackage3, testPackage4).toList(),
+            mutableListOf(testPackage1, testPackage2, testPackage4, testPackage3, testPackage4)
+                .toList(),
+            5,
         )
 
         // Check workspace items in grid A
@@ -383,8 +327,8 @@ class GridSizeMigrationTest {
         locMap = parseLocMap(c)
         // Expected workspace items in grid A
         // _ _ _ _ _
-        // _ _ _ _ 5
-        // 9 _ 6 _ 7
+        // 9 _ _ _ 5
+        // _ _ 6 _ 7
         // _ _ 8 _ _
         // _ _ _ _ _
         assertThat(locMap.size.toLong()).isEqualTo(5)
@@ -394,7 +338,7 @@ class GridSizeMigrationTest {
         assertThat(locMap[testPackage7]).isEqualTo(Triple(0, 4, 2))
         assertThat(locMap[testPackage8]).isEqualTo(Triple(0, 2, 3))
         // Verify items that didn't exist in grid A are added in new screen
-        assertThat(locMap[testPackage9]).isEqualTo(Triple(0, 0, 2))
+        assertThat(locMap[testPackage9]).isEqualTo(Triple(0, 0, 1))
 
         // remove item from B
         db.delete(TMP_TABLE, "$_ID=7", null)
@@ -404,6 +348,7 @@ class GridSizeMigrationTest {
             dbHelper,
             readerGridA,
             readerGridB,
+            5,
             idp.numDatabaseHotseatIcons,
             idp.numColumns,
             idp.numRows,
@@ -424,8 +369,8 @@ class GridSizeMigrationTest {
         // 2 1 3 4
         verifyHotseat(
             c,
-            idp,
             mutableListOf(testPackage2, testPackage1, testPackage3, testPackage4).toList(),
+            4,
         )
 
         // Check workspace items in grid B
@@ -452,46 +397,233 @@ class GridSizeMigrationTest {
         assertThat(locMap[testPackage9]).isEqualTo(Triple(0, 0, 2))
     }
 
+    /** Old migration logic, should be modified once is not needed anymore */
+    @Test
+    @Throws(Exception::class)
+    fun testHotseatMigrationToSmallerGridBackAndForth() {
+        // Hotseat items in grid A
+        // 1 2 3 4 5
+        addItem(ITEM_TYPE_APPLICATION, 0, CONTAINER_HOTSEAT, 0, 0, testPackage1, 1, TMP_TABLE)
+        addItem(ITEM_TYPE_DEEP_SHORTCUT, 1, CONTAINER_HOTSEAT, 0, 0, testPackage2, 2, TMP_TABLE)
+        addItem(ITEM_TYPE_DEEP_SHORTCUT, 2, CONTAINER_HOTSEAT, 0, 0, testPackage3, 3, TMP_TABLE)
+        addItem(ITEM_TYPE_APPLICATION, 3, CONTAINER_HOTSEAT, 0, 0, testPackage4, 4, TMP_TABLE)
+        addItem(ITEM_TYPE_APPLICATION, 4, CONTAINER_HOTSEAT, 0, 0, testPackage5, 5, TMP_TABLE)
+
+        // Hotseat items in grid B
+        // 2 _ _ _
+        addItem(ITEM_TYPE_DEEP_SHORTCUT, 0, CONTAINER_HOTSEAT, 0, 0, testPackage2)
+
+        idp.numDatabaseHotseatIcons = 4
+        idp.numColumns = 4
+        idp.numRows = 4
+        val readerGridA = DbReader(db, TMP_TABLE, context)
+        val readerGridB = DbReader(db, TABLE_NAME, context)
+        // migrate from A -> B
+        migrateGrid(
+            dbHelper,
+            readerGridA,
+            readerGridB,
+            5,
+            idp.numDatabaseHotseatIcons,
+            idp.numColumns,
+            idp.numRows,
+        )
+        // Check hotseat items in grid B
+        var c =
+            db.query(
+                TABLE_NAME,
+                arrayOf(SCREEN, INTENT),
+                "container=$CONTAINER_HOTSEAT",
+                null,
+                SCREEN,
+                null,
+                null,
+            ) ?: throw IllegalStateException()
+        // Expected hotseat items in grid B
+        // 2 1 3 4
+        verifyHotseat(
+            c,
+            mutableListOf(testPackage2, testPackage1, testPackage3, testPackage4).toList(),
+            4,
+        )
+
+        // migrate from B -> A
+        migrateGrid(dbHelper, readerGridB, readerGridA, idp.numDatabaseHotseatIcons, 5, 5, 5)
+
+        // Check hotseat items in grid A
+        c =
+            db.query(
+                TMP_TABLE,
+                arrayOf(SCREEN, INTENT),
+                "container=$CONTAINER_HOTSEAT",
+                null,
+                SCREEN,
+                null,
+                null,
+            ) ?: throw IllegalStateException()
+        // Expected hotseat items in grid A
+        // 1 2 3 4 5
+        verifyHotseat(
+            c,
+            mutableListOf(testPackage1, testPackage2, testPackage3, testPackage4, testPackage5)
+                .toList(),
+            5,
+        )
+
+        // migrate from A -> B
+        migrateGrid(
+            dbHelper,
+            readerGridA,
+            readerGridB,
+            5,
+            idp.numDatabaseHotseatIcons,
+            idp.numColumns,
+            idp.numRows,
+        )
+
+        // Check hotseat items in grid B
+        c =
+            db.query(
+                TABLE_NAME,
+                arrayOf(SCREEN, INTENT),
+                "container=$CONTAINER_HOTSEAT",
+                null,
+                SCREEN,
+                null,
+                null,
+            ) ?: throw IllegalStateException()
+        // Expected hotseat items in grid B
+        // 2 1 3 4
+        verifyHotseat(
+            c,
+            mutableListOf(testPackage2, testPackage1, testPackage3, testPackage4).toList(),
+            4,
+        )
+    }
+
+    @Test
+    @Throws(Exception::class)
+    fun testMigrationToFullGrid() {
+        // Hotseat items in grid A
+        // 1 2 3 4 5
+        addItem(ITEM_TYPE_APPLICATION, 0, CONTAINER_HOTSEAT, 0, 0, testPackage1, 1, TMP_TABLE)
+        addItem(ITEM_TYPE_DEEP_SHORTCUT, 1, CONTAINER_HOTSEAT, 0, 0, testPackage2, 2, TMP_TABLE)
+        addItem(ITEM_TYPE_DEEP_SHORTCUT, 2, CONTAINER_HOTSEAT, 0, 0, testPackage3, 3, TMP_TABLE)
+        addItem(ITEM_TYPE_APPLICATION, 3, CONTAINER_HOTSEAT, 0, 0, testPackage4, 4, TMP_TABLE)
+        addItem(ITEM_TYPE_APPLICATION, 4, CONTAINER_HOTSEAT, 0, 0, testPackage5, 5, TMP_TABLE)
+
+        // Hotseat items in grid B
+        // 6 7 8 9
+        addItem(ITEM_TYPE_DEEP_SHORTCUT, 0, CONTAINER_HOTSEAT, 0, 0, testPackage6)
+        addItem(ITEM_TYPE_DEEP_SHORTCUT, 1, CONTAINER_HOTSEAT, 0, 0, testPackage7)
+        addItem(ITEM_TYPE_APPLICATION, 2, CONTAINER_HOTSEAT, 0, 0, testPackage8)
+        addItem(ITEM_TYPE_APPLICATION, 3, CONTAINER_HOTSEAT, 0, 0, testPackage9)
+
+        // Workspace items in grid A
+        // _ _ _ _ _
+        // 6 _ _ _ _
+        // _ _ _ _ _
+        // _ _ _ _ _
+        // _ _ _ _ _
+        addItem(ITEM_TYPE_APPLICATION, 0, CONTAINER_DESKTOP, 0, 1, testPackage6, 6, TMP_TABLE)
+
+        // Workspace items in grid B
+        // _ _ _ _
+        // 1 2 3 4
+        // _ _ _ _
+        // _ _ _ _
+        addItem(ITEM_TYPE_APPLICATION, 0, CONTAINER_DESKTOP, 0, 1, testPackage1)
+        addItem(ITEM_TYPE_APPLICATION, 0, CONTAINER_DESKTOP, 1, 1, testPackage2)
+        addItem(ITEM_TYPE_APPLICATION, 0, CONTAINER_DESKTOP, 2, 1, testPackage3)
+        addItem(ITEM_TYPE_APPLICATION, 0, CONTAINER_DESKTOP, 3, 1, testPackage4)
+
+        idp.numDatabaseHotseatIcons = 4
+        idp.numColumns = 4
+        idp.numRows = 4
+        val readerGridA = DbReader(db, TMP_TABLE, context)
+        val readerGridB = DbReader(db, TABLE_NAME, context)
+
+        // migrate from A -> B
+        migrateGrid(
+            dbHelper,
+            readerGridA,
+            readerGridB,
+            5,
+            idp.numDatabaseHotseatIcons,
+            idp.numColumns,
+            idp.numRows,
+        )
+
+        // Check hotseat items in grid B
+        var c =
+            db.query(
+                TABLE_NAME,
+                arrayOf(SCREEN, INTENT),
+                "container=$CONTAINER_HOTSEAT",
+                null,
+                SCREEN,
+                null,
+                null,
+            ) ?: throw IllegalStateException()
+        // Expected hotseat items in grid B
+        // 1 2 3 4
+        verifyHotseat(
+            c,
+            mutableListOf(testPackage1, testPackage2, testPackage3, testPackage4).toList(),
+            4,
+        )
+
+        // Check workspace items in grid B
+        c =
+            db.query(
+                TABLE_NAME,
+                arrayOf(SCREEN, CELLX, CELLY, INTENT),
+                "container=$CONTAINER_DESKTOP",
+                null,
+                null,
+                null,
+                null,
+            ) ?: throw IllegalStateException()
+        val locMap = parseLocMap(c)
+        // Expected workspace items in grid B
+        // _ _ _ _
+        // 6 _ _ _
+        // _ _ _ _
+        // _ _ _ _
+        assertThat(locMap.size.toLong()).isEqualTo(1)
+        assertThat(locMap[testPackage6]).isEqualTo(Triple(0, 0, 1))
+    }
+
     private fun migrateGrid(
         dbHelper: DatabaseHelper,
         srcReader: DbReader,
         destReader: DbReader,
+        srcHotseatSize: Int,
         destHotseatSize: Int,
         pointX: Int,
         pointY: Int,
     ) {
-        if (Flags.gridMigrationRefactor()) {
-            var gridSizeMigrationLogic = GridSizeMigrationLogic()
-            val idsInUse = mutableListOf<Int>()
-            gridSizeMigrationLogic.migrateHotseat(
-                idp.numDatabaseHotseatIcons,
-                srcReader,
-                destReader,
-                dbHelper,
-                idsInUse,
-            )
-            gridSizeMigrationLogic.migrateWorkspace(
-                srcReader,
-                destReader,
-                dbHelper,
-                Point(idp.numColumns, idp.numRows),
-                idsInUse,
-            )
-        } else {
-            GridSizeMigrationDBController.migrate(
-                dbHelper,
-                srcReader,
-                destReader,
-                destHotseatSize,
-                Point(pointX, pointY),
-                DeviceGridState(idp),
-                DeviceGridState(context),
-            )
-        }
+        var gridSizeMigrationLogic = context.appComponent.createNewGridSizeMigrationLogic()
+        val idsInUse = mutableListOf<Int>()
+        gridSizeMigrationLogic.migrateHotseat(
+            srcHotseatSize,
+            destHotseatSize,
+            srcReader,
+            destReader,
+            dbHelper,
+            idsInUse,
+        )
+        gridSizeMigrationLogic.migrateWorkspace(
+            srcReader,
+            destReader,
+            dbHelper,
+            Point(pointX, pointY),
+            idsInUse,
+        )
     }
 
-    private fun verifyHotseat(c: Cursor, idp: InvariantDeviceProfile, expected: List<String?>) {
-        assertThat(c.count).isEqualTo(idp.numDatabaseHotseatIcons)
+    private fun verifyHotseat(c: Cursor, expected: List<String?>, expectedCount: Int) {
+        assertThat(c.count).isEqualTo(expectedCount)
         val screenIndex = c.getColumnIndex(SCREEN)
         val intentIndex = c.getColumnIndex(INTENT)
         expected.forEachIndexed { idx, pkg ->
@@ -519,17 +651,6 @@ class GridSizeMigrationTest {
     }
 
     @Test
-    @EnableFlags(Flags.FLAG_GRID_MIGRATION_REFACTOR)
-    fun migrateToLargerHotseatRefactorFlagOn() {
-        migrateToLargerHotseat()
-    }
-
-    @Test
-    @DisableFlags(Flags.FLAG_GRID_MIGRATION_REFACTOR)
-    fun migrateToLargerHotseatRefactorFlagOff() {
-        migrateToLargerHotseat()
-    }
-
     fun migrateToLargerHotseat() {
         val srcHotseatItems =
             intArrayOf(
@@ -584,6 +705,7 @@ class GridSizeMigrationTest {
             dbHelper,
             srcReader,
             destReader,
+            4,
             idp.numDatabaseHotseatIcons,
             idp.numColumns,
             idp.numRows,
@@ -624,17 +746,6 @@ class GridSizeMigrationTest {
     }
 
     @Test
-    @EnableFlags(Flags.FLAG_GRID_MIGRATION_REFACTOR)
-    fun migrateFromLargerHotseatRefactorFlagOn() {
-        migrateFromLargerHotseat()
-    }
-
-    @Test
-    @DisableFlags(Flags.FLAG_GRID_MIGRATION_REFACTOR)
-    fun migrateFromLargerHotseatRefactorFlagOff() {
-        migrateFromLargerHotseat()
-    }
-
     fun migrateFromLargerHotseat() {
         addItem(ITEM_TYPE_APPLICATION, 0, CONTAINER_HOTSEAT, 0, 0, testPackage1, 1, TMP_TABLE)
         addItem(ITEM_TYPE_DEEP_SHORTCUT, 2, CONTAINER_HOTSEAT, 0, 0, testPackage2, 2, TMP_TABLE)
@@ -651,6 +762,7 @@ class GridSizeMigrationTest {
             dbHelper,
             srcReader,
             destReader,
+            6,
             idp.numDatabaseHotseatIcons,
             idp.numColumns,
             idp.numRows,
@@ -691,24 +803,11 @@ class GridSizeMigrationTest {
         c.close()
     }
 
-    @Test
-    @Throws(Exception::class)
-    @EnableFlags(Flags.FLAG_GRID_MIGRATION_REFACTOR)
-    fun migrateFromSmallerGridBigDifferenceRefactorFlagOn() {
-        migrateFromSmallerGridBigDifference()
-    }
-
-    @Test
-    @Throws(Exception::class)
-    @DisableFlags(Flags.FLAG_GRID_MIGRATION_REFACTOR)
-    fun migrateFromSmallerGridBigDifferenceRefactorFlagOff() {
-        migrateFromSmallerGridBigDifference()
-    }
-
     /**
      * Migrating from a smaller grid to a large one should reflow the pages if the column difference
      * is more than 2
      */
+    @Test
     @Throws(Exception::class)
     fun migrateFromSmallerGridBigDifference() {
         enableNewMigrationLogic("2,2")
@@ -729,6 +828,7 @@ class GridSizeMigrationTest {
             dbHelper,
             srcReader,
             destReader,
+            2,
             idp.numDatabaseHotseatIcons,
             idp.numColumns,
             idp.numRows,
@@ -766,22 +866,9 @@ class GridSizeMigrationTest {
         assertThat(locMap[testPackage5]).isEqualTo(0)
     }
 
-    @Test
-    @Throws(Exception::class)
-    @EnableFlags(Flags.FLAG_GRID_MIGRATION_REFACTOR)
-    fun migrateFromLargerGridRefactorFlagOn() {
-        migrateFromLargerGrid()
-    }
-
-    @Test
-    @Throws(Exception::class)
-    @DisableFlags(Flags.FLAG_GRID_MIGRATION_REFACTOR)
-    fun migrateFromLargerGridRefactorFlagOff() {
-        migrateFromLargerGrid()
-    }
-
     /** Migrating from a larger grid to a smaller, we reflow from page 0 */
     @Throws(Exception::class)
+    @Test
     fun migrateFromLargerGrid() {
         enableNewMigrationLogic("5,5")
 
@@ -801,6 +888,7 @@ class GridSizeMigrationTest {
             dbHelper,
             srcReader,
             destReader,
+            5,
             idp.numDatabaseHotseatIcons,
             idp.numColumns,
             idp.numRows,
@@ -883,5 +971,30 @@ class GridSizeMigrationTest {
         values.put(INTENT, Intent(Intent.ACTION_MAIN).setPackage(packageName).toUri(0))
         db.insert(tableName, null, values)
         return id
+    }
+
+    @Module
+    object FirstRowModule {
+
+        /** Maximum number of columns on both source and target grid used during migration */
+        private const val MAX_COLUMN_COUNT = 10
+
+        @Provides
+        @ElementsIntoSet
+        @Named("MODEL_ITEMS")
+        @JvmStatic
+        fun provideFirstRowWidget(): Set<ItemInfo> =
+            IntArray(MAX_COLUMN_COUNT) { it }
+                .map {
+                    ItemInfo().apply {
+                        container = CONTAINER_DESKTOP
+                        screenId = FIRST_SCREEN_ID
+                        cellX = it
+                        cellY = 0
+                        spanX = 1
+                        spanY = 1
+                    }
+                }
+                .toSet()
     }
 }

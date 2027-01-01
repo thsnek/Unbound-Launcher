@@ -20,6 +20,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.view.MotionEvent
 import android.view.View
+import com.android.internal.jank.Cuj
 import com.android.launcher3.AbstractFloatingView
 import com.android.launcher3.R
 import com.android.launcher3.Utilities
@@ -27,7 +28,7 @@ import com.android.launcher3.model.data.ItemInfo
 import com.android.launcher3.popup.SystemShortcut
 import com.android.launcher3.taskbar.TaskbarAutohideSuspendController.FLAG_AUTOHIDE_SUSPEND_MULTI_INSTANCE_MENU_OPEN
 import com.android.launcher3.taskbar.overlay.TaskbarOverlayContext
-import com.android.launcher3.util.Themes
+import com.android.launcher3.util.Executors.getTaskbarUiThread
 import com.android.launcher3.util.TouchController
 import com.android.launcher3.views.ActivityContext
 import com.android.quickstep.RecentsModel
@@ -35,9 +36,9 @@ import com.android.quickstep.SystemUiProxy
 import com.android.quickstep.util.DesktopTask
 import com.android.systemui.shared.recents.model.Task
 import com.android.systemui.shared.recents.model.ThumbnailData
+import com.android.systemui.shared.system.InteractionJankMonitorWrapper
+import com.android.wm.shell.shared.desktopmode.DesktopTaskToFrontReason
 import com.android.wm.shell.shared.multiinstance.ManageWindowsViewContainer
-import java.util.Collections
-import java.util.function.Predicate
 
 /**
  * A single menu item shortcut to execute displaying open instances of an app. Default interaction
@@ -72,7 +73,7 @@ class ManageWindowsTaskbarShortcut<T>(
             val packageDesktopTasks =
                 (desktopTask?.tasks ?: emptyList()).filter(isTargetPackageTask)
             val nonDesktopPackageTasks =
-                tasks.filter { isTargetPackageTask(it.task1) }.map { it.task1 }
+                tasks.flatMap { it.tasks }.filter { isTargetPackageTask(it) }
 
             // Add tasks from the fetched tasks, deduplicating by task ID
             val packageTasks =
@@ -95,7 +96,6 @@ class ManageWindowsTaskbarShortcut<T>(
      */
     private fun createAndShowTaskShortcutView(tasks: List<Task>, pendingTaskIds: MutableSet<Int>) {
         val taskList = arrayListOf<Pair<Int, Bitmap?>>()
-
         tasks.forEach { task ->
             recentsModel.thumbnailCache.getThumbnailInBackground(task) {
                 thumbnailData: ThumbnailData ->
@@ -106,7 +106,7 @@ class ManageWindowsTaskbarShortcut<T>(
                 }
                 // If the set is empty, all thumbnails have been fetched
                 if (pendingTaskIds.isEmpty() && taskList.isNotEmpty()) {
-                    createAndPositionTaskbarShortcut(taskList)
+                    getTaskbarUiThread().execute { createAndPositionTaskbarShortcut(taskList) }
                 }
             }
         }
@@ -120,7 +120,12 @@ class ManageWindowsTaskbarShortcut<T>(
             ({ taskId: Int? ->
                 taskbarShortcutAllWindowsView.animateClose()
                 if (taskId != null) {
-                    SystemUiProxy.INSTANCE.get(target).showDesktopApp(taskId, null)
+                    SystemUiProxy.INSTANCE.get(target)
+                        .showDesktopApp(
+                            taskId,
+                            /* transition= */ null,
+                            DesktopTaskToFrontReason.TASKBAR_MANAGE_WINDOW,
+                        )
                 }
             })
 
@@ -137,7 +142,7 @@ class ManageWindowsTaskbarShortcut<T>(
             )
 
         // If the view is removed from elsewhere, reset the state to allow the taskbar to auto-stash
-        taskbarShortcutAllWindowsView.menuView.rootView.addOnAttachStateChangeListener(
+        taskbarShortcutAllWindowsView.menuView.scrollableMenuView.addOnAttachStateChangeListener(
             object : View.OnAttachStateChangeListener {
                 override fun onViewAttachedToWindow(v: View) {
                     return
@@ -148,9 +153,22 @@ class ManageWindowsTaskbarShortcut<T>(
                         FLAG_AUTOHIDE_SUSPEND_MULTI_INSTANCE_MENU_OPEN,
                         false,
                     )
+                    controllers.taskbarPopupController.cleanUpMultiInstanceMenuReference()
                 }
             }
         )
+    }
+
+    fun isMultiInstanceMenuOpen(): Boolean {
+        return ::taskbarShortcutAllWindowsView.isInitialized &&
+            taskbarShortcutAllWindowsView.menuView.scrollableMenuView.isAttachedToWindow
+    }
+
+    /** Closes the multi-instance menu if it has been initialized. */
+    fun closeMultiInstanceMenu() {
+        if (::taskbarShortcutAllWindowsView.isInitialized) {
+            taskbarShortcutAllWindowsView.animateClose()
+        }
     }
 
     /**
@@ -177,7 +195,15 @@ class ManageWindowsTaskbarShortcut<T>(
         init {
             createAndShowMenuView(snapshotList, onIconClickListener, onOutsideClickListener)
             taskbarOverlayContext.dragLayer.addTouchController(this)
-            animateOpen()
+            InteractionJankMonitorWrapper.begin(
+                originalView,
+                Cuj.CUJ_DESKTOP_MODE_TASKBAR_MULTI_INSTANCE_MENU_OPEN,
+            )
+            animateOpen {
+                InteractionJankMonitorWrapper.end(
+                    Cuj.CUJ_DESKTOP_MODE_TASKBAR_MULTI_INSTANCE_MENU_OPEN
+                )
+            }
         }
 
         /** Adds the carousel menu to the taskbar overlay drag layer */
@@ -192,11 +218,11 @@ class ManageWindowsTaskbarShortcut<T>(
                 taskbarActivityContext,
                 AbstractFloatingView.TYPE_TASKBAR_OVERLAY_PROXY,
             )
-            menuView.rootView.minimumHeight = menuView.menuHeight
-            menuView.rootView.minimumWidth = menuView.menuWidth
+            menuView.scrollableMenuView.minimumHeight = menuView.scrollableMenuHeight
+            menuView.scrollableMenuView.minimumWidth = menuView.menuWidth
 
-            taskbarOverlayContext.dragLayer?.addView(menuView.rootView)
-            menuView.rootView.requestFocus()
+            taskbarOverlayContext.dragLayer?.addView(menuView.scrollableMenuView)
+            menuView.scrollableMenuView.requestFocus()
         }
 
         /**
@@ -213,19 +239,22 @@ class ManageWindowsTaskbarShortcut<T>(
                 )
 
             // Calculate the Y position to place the carousel above the taskbar
-            menuView.rootView.y =
-                deviceProfile.availableHeightPx -
-                    menuView.menuHeight -
+            menuView.scrollableMenuView.y =
+                deviceProfile.deviceProperties.availableHeightPx -
+                    menuView.scrollableMenuHeight -
                     controllers.taskbarStashController.touchableHeight -
                     margin
 
             // Calculate the X position to align with the calling app,
             // but avoid clashing with the screen edge
-            menuView.rootView.translationX =
+            menuView.scrollableMenuView.translationX =
                 if (Utilities.isRtl(context.resources)) {
-                    -(deviceProfile.availableWidthPx - menuView.menuWidth) / 2f
+                    -(deviceProfile.deviceProperties.availableWidthPx - menuView.menuWidth) / 2f
                 } else {
-                    val maxX = deviceProfile.availableWidthPx - menuView.menuWidth - margin
+                    val maxX =
+                        deviceProfile.deviceProperties.availableWidthPx -
+                            menuView.menuWidth -
+                            margin
                     minOf(originalView.x, maxX)
                 }
         }
@@ -236,8 +265,9 @@ class ManageWindowsTaskbarShortcut<T>(
                 FLAG_AUTOHIDE_SUSPEND_MULTI_INSTANCE_MENU_OPEN,
                 false,
             )
-            taskbarOverlayContext.dragLayer?.removeView(menuView.rootView)
+            taskbarOverlayContext.dragLayer?.removeView(menuView.scrollableMenuView)
             taskbarOverlayContext.dragLayer.removeTouchController(this)
+            controllers.taskbarPopupController.cleanUpMultiInstanceMenuReference()
         }
 
         /** TouchController implementations for closing the carousel when touched outside */
@@ -249,7 +279,10 @@ class ManageWindowsTaskbarShortcut<T>(
             ev?.let {
                 if (
                     it.action == MotionEvent.ACTION_DOWN &&
-                        !taskbarOverlayContext.dragLayer.isEventOverView(menuView.rootView, it)
+                        !taskbarOverlayContext.dragLayer.isEventOverView(
+                            menuView.scrollableMenuView,
+                            it,
+                        )
                 ) {
                     animateClose()
                 }

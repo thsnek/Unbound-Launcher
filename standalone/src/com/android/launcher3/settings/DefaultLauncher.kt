@@ -5,22 +5,30 @@ import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.view.Gravity
-import android.view.View
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.Fragment
 import com.android.launcher3.Custom
 import com.android.launcher3.Launcher
 import com.android.launcher3.R
-import com.google.android.material.button.MaterialButton
+import com.android.launcher3.settings.ui.UnboundExpressiveTheme
 
 /** Helpers for checking, requesting, and opening Unbound as the default Home app. */
 object DefaultLauncherHelper {
@@ -64,7 +72,6 @@ object DefaultLauncherHelper {
         return Intent(Settings.ACTION_HOME_SETTINGS) to false
     }
 
-    /** Returns true if RoleManager flow was started, false if fallback settings were opened. */
     @Suppress("DEPRECATION")
     fun requestDefaultLauncher(activity: Activity, requestCode: Int = REQ_DEFAULT_LAUNCHER): Boolean {
         val (intent, isRole) = buildRequestIntent(activity)
@@ -100,7 +107,6 @@ object DefaultLauncherHelper {
                 context.startActivity(candidate)
                 return
             } catch (_: RuntimeException) {
-                // Try next fallback
             }
         }
         Toast.makeText(context, "Unable to open default launcher settings.", Toast.LENGTH_SHORT).show()
@@ -108,13 +114,12 @@ object DefaultLauncherHelper {
 }
 
 /**
- * Standard Android LAUNCHER entry point so PackageInstaller, App Info, and other launchers
- * can open Unbound directly. Opens Home immediately when already default, or shows the
- * Material 3 Expressive welcome setup screen when another launcher is active.
+ * Standard Android LAUNCHER entry point. Opens Home immediately when already default,
+ * or shows a clean Material 3 Expressive setup flow when another launcher is active.
  */
-class LauncherEntryActivity : Activity() {
+class LauncherEntryActivity : ComponentActivity() {
     private var awaitingFallbackReturn = false
-    private var hintView: TextView? = null
+    private var showHint by mutableStateOf(false)
 
     override fun attachBaseContext(base: Context) = super.attachBaseContext(Custom.themed(base))
 
@@ -125,7 +130,22 @@ class LauncherEntryActivity : Activity() {
             finish()
             return
         }
-        buildWelcomeUi()
+        setContent {
+            UnboundExpressiveTheme {
+                WelcomeExpressiveScreen(
+                    appName = getString(R.string.derived_app_name),
+                    showHint = showHint,
+                    onSetDefault = {
+                        val usedRole = DefaultLauncherHelper.requestDefaultLauncher(this)
+                        awaitingFallbackReturn = !usedRole
+                    },
+                    onOpenSettings = {
+                        startActivity(Intent(this, SettingsActivity::class.java))
+                        finish()
+                    },
+                )
+            }
+        }
     }
 
     override fun onResume() {
@@ -148,112 +168,101 @@ class LauncherEntryActivity : Activity() {
                 DefaultLauncherHelper.openHome(this)
                 finish()
             } else {
-                hintView?.apply {
-                    text = "You can set Unbound as your default launcher anytime in Home settings."
-                    visibility = View.VISIBLE
-                }
+                showHint = true
             }
         }
     }
+}
 
-    private fun buildWelcomeUi() {
-        val scroll = ScrollView(this).apply {
-            isFillViewport = true
-        }
-        val outer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(dp(24), dp(32), dp(24), dp(32))
-        }
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            background = group(true, true)
-            setPadding(dp(28), dp(36), dp(28), dp(28))
-        }
+@Composable
+private fun WelcomeExpressiveScreen(
+    appName: String,
+    showHint: Boolean,
+    onSetDefault: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .systemBarsPadding()
+                .padding(horizontal = 28.dp, vertical = 32.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Spacer(Modifier.height(16.dp))
 
-        card.addView(
-            ImageView(this).apply {
-                setImageResource(R.mipmap.unbound)
-                contentDescription = getString(R.string.derived_app_name)
-            },
-            LinearLayout.LayoutParams(dp(96), dp(96)).apply {
-                bottomMargin = dp(20)
-            }
-        )
-
-        card.addView(
-            TextView(this).apply {
-                text = getString(R.string.derived_app_name)
-                textSize = 28f
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(getColor(R.color.ub_text))
-                gravity = Gravity.CENTER
-            },
-            LinearLayout.LayoutParams(-1, -2).apply {
-                bottomMargin = dp(10)
-            }
-        )
-
-        card.addView(
-            TextView(this).apply {
-                text = "Set Unbound as your default home app to get started, or open settings first."
-                textSize = 15f
-                setTextColor(getColor(R.color.ub_secondary))
-                gravity = Gravity.CENTER
-                setLineSpacing(0f, 1.3f)
-            },
-            LinearLayout.LayoutParams(-1, -2).apply {
-                bottomMargin = dp(28)
-            }
-        )
-
-        card.addView(
-            MaterialButton(this).apply {
-                text = "Set as default launcher"
-                isAllCaps = false
-                textSize = 15f
-                minimumHeight = dp(52)
-                cornerRadius = dp(26)
-                setOnClickListener {
-                    val usedRole = DefaultLauncherHelper.requestDefaultLauncher(this@LauncherEntryActivity)
-                    awaitingFallbackReturn = !usedRole
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(116.dp)
+                        .clip(MaterialShapes.Cookie9Sided.toShape())
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.unbound_mark),
+                        contentDescription = appName,
+                        modifier = Modifier.size(70.dp),
+                    )
                 }
-            },
-            LinearLayout.LayoutParams(-1, -2).apply {
-                bottomMargin = dp(10)
-            }
-        )
-
-        card.addView(
-            MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
-                text = "Not now"
-                isAllCaps = false
-                textSize = 15f
-                minimumHeight = dp(48)
-                cornerRadius = dp(24)
-                setTextColor(getColor(R.color.ub_accent))
-                setOnClickListener {
-                    startActivity(Intent(this@LauncherEntryActivity, SettingsActivity::class.java))
-                    finish()
+                Spacer(Modifier.height(28.dp))
+                Text(
+                    text = appName,
+                    style = MaterialTheme.typography.displaySmallEmphasized,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "Set Unbound as your default home app to get started, or explore Home settings first.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.widthIn(max = 320.dp),
+                )
+                AnimatedVisibility(
+                    visible = showHint,
+                    enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                ) {
+                    Text(
+                        text = "You can switch your default launcher anytime from Home settings.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 14.dp),
+                    )
                 }
-            },
-            LinearLayout.LayoutParams(-1, -2)
-        )
+            }
 
-        val hint = TextView(this).apply {
-            textSize = 13f
-            setTextColor(getColor(R.color.ub_secondary))
-            gravity = Gravity.CENTER
-            visibility = View.GONE
-            setPadding(dp(8), dp(16), dp(8), 0)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    onClick = onSetDefault,
+                    shapes = ButtonDefaults.shapes(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp),
+                ) {
+                    Text("Set as default launcher", style = MaterialTheme.typography.titleSmallEmphasized)
+                }
+                FilledTonalButton(
+                    onClick = onOpenSettings,
+                    shapes = ButtonDefaults.shapes(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
+                ) {
+                    Text("Open Home settings", style = MaterialTheme.typography.titleSmall)
+                }
+            }
         }
-        hintView = hint
-        card.addView(hint, LinearLayout.LayoutParams(-1, -2))
-
-        outer.addView(card, LinearLayout.LayoutParams(-1, -2))
-        scroll.addView(outer, LinearLayout.LayoutParams(-1, -1))
-        setContentView(scroll)
-        SettingsUi.insets(this, scroll)
     }
 }

@@ -17,29 +17,32 @@
 package com.android.quickstep.views
 
 import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.view.View
-import com.android.launcher3.Flags.enableRefactorTaskThumbnail
+import android.view.View.OnClickListener
+import androidx.core.view.isVisible
+import com.android.app.tracing.traceSection
+import com.android.launcher3.Flags.enableRefactorDigitalWellbeingToast
 import com.android.launcher3.model.data.TaskViewItemInfo
 import com.android.launcher3.util.SplitConfigurationOptions
 import com.android.launcher3.util.TransformingTouchDelegate
 import com.android.quickstep.TaskOverlayFactory
 import com.android.quickstep.ViewUtils.addAccessibleChildToList
-import com.android.quickstep.recents.di.RecentsDependencies
-import com.android.quickstep.recents.di.get
-import com.android.quickstep.recents.di.getScope
-import com.android.quickstep.recents.di.inject
-import com.android.quickstep.recents.viewmodel.TaskContainerViewModel
+import com.android.quickstep.recents.domain.usecase.ThumbnailPosition
+import com.android.quickstep.recents.ui.mapper.TaskUiStateMapper
+import com.android.quickstep.recents.ui.viewmodel.TaskData
+import com.android.quickstep.task.thumbnail.TaskContentView
 import com.android.quickstep.task.thumbnail.TaskThumbnailView
-import com.android.quickstep.task.viewmodel.TaskContainerData
-import com.android.quickstep.task.viewmodel.TaskThumbnailViewModel
 import com.android.systemui.shared.recents.model.Task
+import com.android.systemui.shared.recents.model.ThumbnailData
 
 /** Holder for all Task dependent information. */
 class TaskContainer(
     val taskView: TaskView,
     val task: Task,
-    val snapshotView: View,
-    val iconView: TaskViewIcon,
+    val taskContentView: TaskContentView,
+    val snapshotView: TaskThumbnailView,
+    val iconView: IconAppChipView,
     /**
      * This technically can be a vanilla [android.view.TouchDelegate] class, however that class
      * requires setting the touch bounds at construction, so we'd repeatedly be created many
@@ -50,112 +53,151 @@ class TaskContainer(
     /** Defaults to STAGE_POSITION_UNDEFINED if in not a split screen task view */
     @SplitConfigurationOptions.StagePosition val stagePosition: Int,
     val digitalWellBeingToast: DigitalWellBeingToast?,
-    val showWindowsView: View?,
     taskOverlayFactory: TaskOverlayFactory,
 ) {
     val overlay: TaskOverlayFactory.TaskOverlay<*> = taskOverlayFactory.createOverlay(this)
-    lateinit var taskContainerData: TaskContainerData
+    var thumbnailPosition: ThumbnailPosition? = null
+    private var overlayEnabledStatus = false
 
-    private val taskThumbnailViewModel: TaskThumbnailViewModel by
-        RecentsDependencies.inject(snapshotView)
+    internal var thumbnailData: ThumbnailData? = null
+        private set
 
-    // TODO(b/335649589): Ideally create and obtain this from DI.
-    private val taskContainerViewModel: TaskContainerViewModel by lazy {
-        TaskContainerViewModel(
-            sysUiStatusNavFlagsUseCase = RecentsDependencies.get(),
-            getThumbnailUseCase = RecentsDependencies.get(),
-            splashAlphaUseCase = RecentsDependencies.get(),
-        )
-    }
+    val thumbnail: Bitmap?
+        /** If possible don't use this. It should be replaced as part of b/331753115. */
+        get() = thumbnailData?.thumbnail
 
-    init {
-        if (enableRefactorTaskThumbnail()) {
-            require(snapshotView is TaskThumbnailView)
-            taskContainerData = RecentsDependencies.get(this)
-            RecentsDependencies.getScope(snapshotView).apply {
-                val taskViewScope = RecentsDependencies.getScope(taskView)
-                linkTo(taskViewScope)
-
-                val taskContainerScope = RecentsDependencies.getScope(this@TaskContainer)
-                linkTo(taskContainerScope)
-            }
-        } else {
-            require(snapshotView is TaskThumbnailViewDeprecated)
-        }
-    }
-
-    val splitAnimationThumbnail: Bitmap?
-        get() =
-            if (enableRefactorTaskThumbnail()) {
-                taskContainerViewModel.getThumbnail(task.key.id)
-            } else {
-                thumbnailViewDeprecated.thumbnail
-            }
-
-    val thumbnailView: TaskThumbnailView
-        get() {
-            require(enableRefactorTaskThumbnail())
-            return snapshotView as TaskThumbnailView
-        }
-
-    val thumbnailViewDeprecated: TaskThumbnailViewDeprecated
-        get() {
-            require(!enableRefactorTaskThumbnail())
-            return snapshotView as TaskThumbnailViewDeprecated
-        }
+    var isThumbnailValid: Boolean = false
+        internal set
 
     val shouldShowSplashView: Boolean
-        get() =
-            if (enableRefactorTaskThumbnail())
-                taskContainerViewModel.shouldShowThumbnailSplash(task.key.id)
-            else thumbnailViewDeprecated.shouldShowSplashView()
-
-    val sysUiStatusNavFlags: Int
-        get() =
-            if (enableRefactorTaskThumbnail())
-                taskContainerViewModel.getSysUiStatusNavFlags(task.key.id)
-            else thumbnailViewDeprecated.sysUiStatusNavFlags
+        get() = taskView.shouldShowSplash()
 
     /** Builds proto for logging */
     val itemInfo: TaskViewItemInfo
-        get() = TaskViewItemInfo(this)
+        get() = TaskViewItemInfo(taskView, this)
 
-    fun bind() {
-        digitalWellBeingToast?.bind(task, taskView, snapshotView, stagePosition)
-        if (enableRefactorTaskThumbnail()) {
-            bindThumbnailView()
-        } else {
-            thumbnailViewDeprecated.bind(task, overlay, taskView)
+    fun bind() =
+        traceSection("TaskContainer.bind") {
+            digitalWellBeingToast?.bind(task, taskView, snapshotView, stagePosition)
         }
-        overlay.init()
-    }
 
-    fun destroy() {
-        digitalWellBeingToast?.destroy()
-        snapshotView.scaleX = 1f
-        snapshotView.scaleY = 1f
-        overlay.destroy()
-        if (enableRefactorTaskThumbnail()) {
-            RecentsDependencies.getInstance().removeScope(snapshotView)
-            RecentsDependencies.getInstance().removeScope(this)
+    fun destroy() =
+        traceSection("TaskContainer.destroy") {
+            digitalWellBeingToast?.destroy()
+            taskContentView.scaleX = 1f
+            taskContentView.scaleY = 1f
+            overlay.reset()
+            isThumbnailValid = false
+            thumbnailData = null
+            snapshotView.onRecycle()
         }
-    }
 
-    fun bindThumbnailView() {
-        taskThumbnailViewModel.bind(task.key.id)
-    }
+    fun setOverlayEnabled(enabled: Boolean, thumbnailPosition: ThumbnailPosition) {
+        if (overlayEnabledStatus != enabled || this.thumbnailPosition != thumbnailPosition) {
+            overlayEnabledStatus = enabled
 
-    fun setOverlayEnabled(enabled: Boolean) {
-        if (!enableRefactorTaskThumbnail()) {
-            thumbnailViewDeprecated.setOverlayEnabled(enabled)
+            refreshOverlay(thumbnailPosition)
         }
     }
+
+    fun refreshOverlay(thumbnailPosition: ThumbnailPosition) =
+        traceSection("TaskContainer.refreshOverlay") {
+            this.thumbnailPosition = thumbnailPosition
+            if (overlayEnabledStatus) {
+                overlay.initOverlay(
+                    task,
+                    thumbnailData?.thumbnail,
+                    thumbnailPosition.matrix,
+                    thumbnailPosition.isRotated,
+                )
+            } else {
+                overlay.reset()
+            }
+        }
 
     fun addChildForAccessibility(outChildren: ArrayList<View>) {
-        addAccessibleChildToList(iconView.asView(), outChildren)
-        addAccessibleChildToList(snapshotView, outChildren)
-        showWindowsView?.let { addAccessibleChildToList(it, outChildren) }
+        addAccessibleChildToList(iconView, outChildren)
+        addAccessibleChildToList(taskContentView, outChildren)
         digitalWellBeingToast?.let { addAccessibleChildToList(it, outChildren) }
         overlay.addChildForAccessibility(outChildren)
+    }
+
+    fun setState(
+        state: TaskData?,
+        hasHeader: Boolean,
+        canShowAppTimer: Boolean,
+        clickCloseListener: OnClickListener?,
+    ) =
+        traceSection("TaskContainer.setState") {
+            taskContentView.setState(
+                TaskUiStateMapper.toTaskHeaderState(state, hasHeader, clickCloseListener),
+                TaskUiStateMapper.toTaskThumbnailUiState(state),
+                TaskUiStateMapper.toTaskAppTimerUiState(canShowAppTimer, stagePosition, state),
+                state?.taskId,
+            )
+            thumbnailData = if (state is TaskData.Data) state.thumbnailData else null
+            overlay.setThumbnailState(thumbnailData)
+        }
+
+    fun updateTintAmount(tintAmount: Float) {
+        snapshotView.updateTintAmount(tintAmount)
+    }
+
+    /**
+     * Updates the progress of the menu opening animation.
+     *
+     * This function propagates the given `progress` value to the `thumbnailView` allowing the
+     * thumbnail view to animate its visual state in sync with the menu's opening/closing
+     * transition.
+     *
+     * @param progress The progress of the menu opening animation (from closed=0 to fully open=1)
+     */
+    fun updateMenuOpenProgress(progress: Float) {
+        snapshotView.updateMenuOpenProgress(progress)
+    }
+
+    /**
+     * Updates the thumbnail splash progress for a given task.
+     *
+     * This function manages the visual feedback of a "splash" effect that can be displayed over a
+     * thumbnail image, typically during loading or updating. It calculates the alpha (transparency)
+     * of the splash based on the provided progress and then applies this alpha to the thumbnail
+     * view if it should be displayed.
+     *
+     * @param progress The progress of the operation, ranging from 0.0 to 1.0
+     */
+    fun updateThumbnailSplashProgress(progress: Float) {
+        snapshotView.updateSplashAlpha(progress)
+    }
+
+    fun updateThumbnailMatrix(matrix: Matrix) {
+        snapshotView.setImageMatrix(matrix)
+    }
+
+    fun onTaskViewDisplayConfigChanged() {
+        taskContentView.onTaskViewDisplayConfigChanged(
+            taskView.layoutParams.width,
+            taskView.layoutParams.height,
+            taskView is GroupedTaskView,
+            (taskView as? GroupedTaskView)?.splitBoundsConfig,
+            taskView.pagedOrientationHandler,
+            stagePosition,
+        )
+    }
+
+    fun digitalWellBeingBannerHeight(): Int {
+        if (enableRefactorDigitalWellbeingToast()) {
+            return taskContentView.getTaskAppTimerToastHeight() ?: 0
+        }
+
+        if (digitalWellBeingToast?.isVisible == true) {
+            return digitalWellBeingToast.height
+        }
+
+        return 0
+    }
+
+    companion object {
+        const val TAG = "TaskContainer"
     }
 }

@@ -35,9 +35,10 @@
         android:background="@drawable/all_apps_tabs_background"
         android:text="@string/all_apps_personal_tab"
         android:textAllCaps="false"
+        android:contentDescription="@string/all_apps_personal_tab_content_description"
         android:textColor="@color/all_apps_tab_text"
         android:textSize="14sp"
-        style="?android:attr/borderlessButtonStyle" />
+        style="@style/AllAppsPersonalWorkTabStyle" />
 
     <Button
         android:id="@+id/tab_work"
@@ -48,7 +49,8 @@
         android:background="@drawable/all_apps_tabs_background"
         android:text="@string/all_apps_work_tab"
         android:textAllCaps="false"
+        android:contentDescription="@string/all_apps_work_tab_content_description"
         android:textColor="@color/all_apps_tab_text"
         android:textSize="14sp"
-        style="?android:attr/borderlessButtonStyle" />
+        style="@style/AllAppsPersonalWorkTabStyle" />
 </com.android.launcher3.workprofile.PersonalWorkSlidingTabStrip>

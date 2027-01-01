@@ -23,25 +23,34 @@ import android.app.WallpaperManager.OnColorsChangedListener
 import android.content.Context
 import androidx.annotation.MainThread
 import androidx.annotation.VisibleForTesting
+import com.android.launcher3.dagger.ApplicationContext
+import com.android.launcher3.dagger.LauncherAppComponent
+import com.android.launcher3.dagger.LauncherAppSingleton
 import com.android.launcher3.util.Executors.MAIN_EXECUTOR
 import com.android.launcher3.util.Executors.UI_HELPER_EXECUTOR
+import javax.inject.Inject
 
 /**
  * This class caches the system's wallpaper color hints for use by other classes as a performance
  * enhancer. It also centralizes all the WallpaperManager color hint code in one location.
  */
-class WallpaperColorHints(private val context: Context) : SafeCloseable {
-    var hints: Int = 0
-        private set
+@LauncherAppSingleton
+class WallpaperColorHints
+@Inject
+constructor(@ApplicationContext private val context: Context, tracker: DaggerSingletonTracker) {
 
     private val wallpaperManager
         get() = context.getSystemService(WallpaperManager::class.java)!!
 
+    var colors: WallpaperColors? = wallpaperManager.getWallpaperColors(FLAG_SYSTEM)
+        private set
+
+    val hints: Int
+        get() = colors?.colorHints ?: 0
+
     private val onColorHintsChangedListeners = mutableListOf<OnColorHintListener>()
-    private val onClose: SafeCloseable
 
     init {
-        hints = wallpaperManager.getWallpaperColors(FLAG_SYSTEM)?.colorHints ?: 0
         val onColorsChangedListener = OnColorsChangedListener { colors, which ->
             onColorsChanged(colors, which)
         }
@@ -51,7 +60,7 @@ class WallpaperColorHints(private val context: Context) : SafeCloseable {
                 MAIN_EXECUTOR.handler,
             )
         }
-        onClose = SafeCloseable {
+        tracker.addCloseable {
             UI_HELPER_EXECUTOR.execute {
                 wallpaperManager.removeOnColorsChangedListener(onColorsChangedListener)
             }
@@ -61,15 +70,14 @@ class WallpaperColorHints(private val context: Context) : SafeCloseable {
     @MainThread
     private fun onColorsChanged(colors: WallpaperColors?, which: Int) {
         if ((which and FLAG_SYSTEM) != 0) {
-            val newHints = colors?.colorHints ?: 0
-            if (newHints != hints) {
-                hints = newHints
+            val oldHints = hints
+            this.colors = colors
+            val newHints = hints
+            if (oldHints != newHints) {
                 onColorHintsChangedListeners.forEach { it.onColorHintsChanged(newHints) }
             }
         }
     }
-
-    override fun close() = onClose.close()
 
     fun registerOnColorHintsChangedListener(listener: OnColorHintListener) {
         onColorHintsChangedListeners.add(listener)
@@ -82,7 +90,7 @@ class WallpaperColorHints(private val context: Context) : SafeCloseable {
     companion object {
         @VisibleForTesting
         @JvmField
-        val INSTANCE = MainThreadInitializedObject { WallpaperColorHints(it) }
+        val INSTANCE = DaggerSingletonObject(LauncherAppComponent::getWallpaperColorHints)
 
         @JvmStatic fun get(context: Context): WallpaperColorHints = INSTANCE.get(context)
     }

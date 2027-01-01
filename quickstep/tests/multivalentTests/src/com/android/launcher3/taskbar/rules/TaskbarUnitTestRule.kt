@@ -16,30 +16,28 @@
 
 package com.android.launcher3.taskbar.rules
 
-import android.app.Instrumentation
-import android.app.PendingIntent
-import android.content.IIntentSender
 import android.provider.Settings.Secure.NAV_BAR_KIDS_MODE
 import android.provider.Settings.Secure.USER_SETUP_COMPLETE
 import android.provider.Settings.Secure.getUriFor
+import android.view.View
+import android.view.ViewGroup.OnHierarchyChangeListener
+import androidx.core.view.isNotEmpty
 import androidx.test.platform.app.InstrumentationRegistry
-import com.android.launcher3.LauncherAppState
-import com.android.launcher3.statehandlers.DesktopVisibilityController
+import com.android.launcher3.dagger.LauncherComponentProvider.appComponent
 import com.android.launcher3.taskbar.TaskbarActivityContext
+import com.android.launcher3.taskbar.TaskbarControllerTestUtil.runOnTaskbarUiThreadSync
 import com.android.launcher3.taskbar.TaskbarControllers
 import com.android.launcher3.taskbar.TaskbarManager
-import com.android.launcher3.taskbar.TaskbarNavButtonController.TaskbarNavButtonCallbacks
-import com.android.launcher3.taskbar.TaskbarViewController
-import com.android.launcher3.taskbar.bubbles.BubbleControllers
-import com.android.launcher3.taskbar.rules.TaskbarUnitTestRule.InjectController
-import com.android.launcher3.util.Executors.UI_HELPER_EXECUTOR
+import com.android.launcher3.taskbar.TaskbarManagerImpl
+import com.android.launcher3.taskbar.TaskbarUIController
+import com.android.launcher3.util.LauncherMultivalentJUnit.Companion.isRunningInRobolectric
 import com.android.launcher3.util.TestUtil
-import com.android.quickstep.AllAppsActionManager
-import java.lang.reflect.Field
-import java.lang.reflect.ParameterizedType
+import com.android.launcher3.util.ThreadSafeRunnableList
+import com.android.quickstep.dagger.SysUIConnectionComponent
+import com.google.common.truth.Truth.assertWithMessage
+import com.google.common.truth.TruthJUnit.assume
 import java.util.Locale
-import java.util.Optional
-import org.junit.Assume.assumeTrue
+import kotlin.reflect.KProperty
 import org.junit.rules.TestRule
 import org.junit.runner.Description
 import org.junit.runners.model.Statement
@@ -47,10 +45,7 @@ import org.junit.runners.model.Statement
 /**
  * Manages the Taskbar lifecycle for unit tests.
  *
- * Tests should pass in themselves as [testInstance]. They also need to provide their target
- * [context] through the constructor.
- *
- * See [InjectController] for grabbing controller(s) under test with minimal boilerplate.
+ * Tests should provide their target [context] through the constructor.
  *
  * The rule interacts with [TaskbarManager] on the main thread. A good rule of thumb for tests is
  * that code that is executed on the main thread in production should also happen on that thread
@@ -58,8 +53,8 @@ import org.junit.runners.model.Statement
  *
  * `@UiThreadTest` is incompatible with this rule. The annotation causes this rule to run on the
  * main thread, but it needs to be run on the test thread for it to work properly. Instead, only run
- * code that requires the main thread using something like [Instrumentation.runOnMainSync] or
- * [TestUtil.getOnUiThread].
+ * code that requires the main thread using something like [runOnTaskbarUiThreadSync] or
+ * [TestUtil.getOnTaskbarUiThread].
  *
  * ```
  * @Test
@@ -71,13 +66,20 @@ import org.junit.runners.model.Statement
  * ```
  */
 class TaskbarUnitTestRule(
-    private val testInstance: Any,
     private val context: TaskbarWindowSandboxContext,
+    private val activityInitializedCallback: () -> Unit = {},
 ) : TestRule {
 
-    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val cleanup = ThreadSafeRunnableList()
+    private val sysUIConnection: SysUIConnectionComponent by lazy {
+        context.base.appComponent.sysUIConnectionComponentBuilder
+            .setConnectionCleaner(cleanup)
+            .build()
+    }
 
-    private lateinit var taskbarManager: TaskbarManager
+    val taskbarManager: TaskbarManagerImpl by lazy {
+        sysUIConnection.taskbarManager.getFromImplSync { it }
+    }
 
     val activityContext: TaskbarActivityContext
         get() {
@@ -90,10 +92,26 @@ class TaskbarUnitTestRule(
             override fun evaluate() {
 
                 // Only run test when Taskbar is enabled.
-                instrumentation.runOnMainSync {
-                    assumeTrue(
-                        LauncherAppState.getIDP(context).getDeviceProfile(context).isTaskbarPresent
-                    )
+                runOnTaskbarUiThreadSync {
+                    val targetContext = InstrumentationRegistry.getInstrumentation().targetContext
+                    val isTaskbarPresent =
+                        targetContext.appComponent.idp
+                            .getDeviceProfile(targetContext)
+                            .deviceProperties
+                            .taskbarConfiguration
+                            .isTaskbarPresent
+                    if (isRunningInRobolectric) {
+                        // Fail if emulated device does not have a Taskbar.
+                        assertWithMessage("isTaskbarPresent is false due to device emulation issue")
+                            .that(isTaskbarPresent)
+                            .isTrue()
+                    } else {
+                        // Skip tests for devices that do not have a Taskbar (e.g. phones).
+                        assume()
+                            .withMessage("Ignoring test because isTaskbarPresent is false")
+                            .that(isTaskbarPresent)
+                            .isTrue()
+                    }
                 }
 
                 // Process secure setting annotations.
@@ -102,95 +120,64 @@ class TaskbarUnitTestRule(
                 context.settingsCacheSandbox[getUriFor(NAV_BAR_KIDS_MODE)] =
                     if (description.getAnnotation(NavBarKidsMode::class.java) != null) 1 else 0
 
-                taskbarManager =
-                    TestUtil.getOnUiThread {
-                        object :
-                            TaskbarManager(
-                                context,
-                                AllAppsActionManager(context, UI_HELPER_EXECUTOR) {
-                                    PendingIntent(IIntentSender.Default())
-                                },
-                                object : TaskbarNavButtonCallbacks {},
-                                DesktopVisibilityController(context),
-                            ) {
-                            override fun recreateTaskbar() {
-                                super.recreateTaskbar()
-                                if (currentActivityContext != null) injectControllers()
+                TestUtil.getOnTaskbarUiThread {
+                    taskbarManager.apply {
+                        val root = primaryResource.rootLayout
+                        root.setOnHierarchyChangeListener(
+                            object : OnHierarchyChangeListener {
+                                override fun onChildViewAdded(p0: View, p1: View) {
+                                    initCurrentActivity()
+                                }
+
+                                override fun onChildViewRemoved(p0: View, p1: View) {}
                             }
-                        }
+                        )
+                        if (root.isNotEmpty()) initCurrentActivity()
                     }
+                }
 
                 if (description.getAnnotation(ForceRtl::class.java) != null) {
                     // Needs to be set on window context instead of sandbox context, because it does
                     // does not propagate between them. However, this change will impact created
                     // TaskbarActivityContext instances, since they wrap the window context.
-                    taskbarManager.windowContext.resources.configuration.setLayoutDirection(
+                    // TODO: iterate through all window contexts and do this.
+                    taskbarManager.primaryWindowContext.resources.configuration.setLayoutDirection(
                         RTL_LOCALE
                     )
+                    runOnTaskbarUiThreadSync { taskbarManager.recreateTaskbars() }
                 }
 
                 try {
-                    TaskbarViewController.enableModelLoadingForTests(false)
-
-                    // Required to complete initialization.
-                    instrumentation.runOnMainSync { taskbarManager.onUserUnlocked() }
-
                     base.evaluate()
                 } finally {
-                    instrumentation.runOnMainSync { taskbarManager.destroy() }
-                    TaskbarViewController.enableModelLoadingForTests(true)
+                    cleanup.complete()
+                    runOnTaskbarUiThreadSync {}
                 }
             }
         }
     }
 
     /** Simulates Taskbar recreation lifecycle. */
-    fun recreateTaskbar() = instrumentation.runOnMainSync { taskbarManager.recreateTaskbar() }
-
-    private fun injectControllers() {
-        val bubbleControllerTypes =
-            BubbleControllers::class.java.fields.map { f ->
-                if (f.type == Optional::class.java) {
-                    (f.genericType as ParameterizedType).actualTypeArguments[0] as Class<*>
-                } else {
-                    f.type
-                }
-            }
-        testInstance.javaClass.fields
-            .filter { it.isAnnotationPresent(InjectController::class.java) }
-            .forEach {
-                val controllers: Any =
-                    if (it.type in bubbleControllerTypes) {
-                        activityContext.controllers.bubbleControllers.orElseThrow {
-                            NoSuchElementException("Bubble controllers are not initialized")
-                        }
-                    } else {
-                        activityContext.controllers
-                    }
-                injectController(it, testInstance, controllers)
-            }
+    fun recreateTaskbar() {
+        runOnTaskbarUiThreadSync { taskbarManager.recreateTaskbars() }
     }
 
-    private fun injectController(field: Field, testInstance: Any, controllers: Any) {
-        val controllerFieldsByType = controllers.javaClass.fields.associateBy { it.type }
-        field.set(
-            testInstance,
-            controllerFieldsByType[field.type]?.get(controllers)
-                ?: throw NoSuchElementException("Failed to find controller for ${field.type}"),
-        )
+    // Don't use TaskbarManager property, because the function can be called before initialization.
+    private fun TaskbarManagerImpl.initCurrentActivity() {
+        val activityContext = currentActivityContext ?: return
+
+        // TODO(b/346394875): we should test a non-default uiController.
+        activityContext.setUIController(TaskbarUIController.DEFAULT)
+        activityInitializedCallback.invoke()
     }
 
-    /**
-     * Annotates test controller fields to inject the corresponding controllers from the current
-     * [TaskbarControllers] instance.
-     *
-     * Controllers are injected during test setup and upon calling [recreateTaskbar].
-     *
-     * Multiple controllers can be injected if needed.
-     */
-    @Retention(AnnotationRetention.RUNTIME)
-    @Target(AnnotationTarget.FIELD)
-    annotation class InjectController
+    fun <T> delegate(provider: (TaskbarControllers) -> T) = ControllerDelegate(provider)
+
+    inner class ControllerDelegate<T>(private val provider: (TaskbarControllers) -> T) {
+
+        operator fun getValue(thisRef: Any?, property: KProperty<*>): T =
+            provider(activityContext.controllers)
+    }
 
     /** Overrides [USER_SETUP_COMPLETE] to be `false` for tests. */
     @Retention(AnnotationRetention.RUNTIME)
