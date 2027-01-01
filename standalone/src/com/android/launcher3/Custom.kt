@@ -134,19 +134,7 @@ object Custom {
         val fileName = p.getString("ub_font_file", null).orEmpty()
         val cacheKey = "$choice:$fileName"
         if (cachedFontKey == cacheKey) return cachedTypeface
-        val tf = when (choice) {
-            "Sans" -> Typeface.SANS_SERIF
-            "Medium" -> Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            "Condensed" -> Typeface.create("sans-serif-condensed", Typeface.NORMAL)
-            "Light" -> Typeface.create("sans-serif-light", Typeface.NORMAL)
-            "Serif" -> Typeface.SERIF
-            "Monospace" -> Typeface.MONOSPACE
-            "Custom" -> {
-                val f = if (fileName.isNotEmpty()) File(c.applicationContext.filesDir, fileName) else null
-                if (f != null && f.isFile) runCatching { Typeface.createFromFile(f) }.getOrNull() else null
-            }
-            else -> null
-        }
+        val tf = Fonts.resolveActiveTypeface(c, choice, fileName)
         cachedFontKey = cacheKey
         cachedTypeface = tf
         return tf

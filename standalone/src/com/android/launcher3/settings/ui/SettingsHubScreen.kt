@@ -57,7 +57,8 @@ import com.android.launcher3.util.Executors
 
 enum class SettingsRoute(val id: String, val title: String, val subtitle: String, val categoryKey: String? = null) {
     ROOT("root", "Home settings", "Unbound", null),
-    APPEARANCE("appearance", "Appearance", "Theme, dynamic color, font, status bar and motion", "appearance"),
+    APPEARANCE("appearance", "Appearance", "Theme, dynamic color, accent, status bar and motion", "appearance"),
+    FONTS("fonts", "Fonts", "1,900+ Google Fonts, device fonts & custom .ttf / .otf", null),
     HOME("home", "Home screen", "Grid, spacing, labels, padding, page indicator and lock", "home"),
     DOCK("dock", "Dock", "Visibility, icon count, background, radius and search bar", "dock"),
     DRAWER("drawer", "App drawer", "Grid, background, blur, sorting, hidden apps and animations", "drawer"),
@@ -81,6 +82,7 @@ fun SettingsRootHost(
 ) {
     val context = LocalContext.current
     var route by remember { mutableStateOf(initialRoute) }
+    var parentRoute by remember { mutableStateOf(SettingsRoute.ROOT) }
     var searchQuery by remember { mutableStateOf("") }
     var resetTarget by remember { mutableStateOf<SettingsRoute?>(null) }
     val tick = rememberPrefsTick(context)
@@ -88,6 +90,9 @@ fun SettingsRootHost(
     BackHandler(enabled = route != SettingsRoute.ROOT || searchQuery.isNotEmpty()) {
         if (searchQuery.isNotEmpty()) {
             searchQuery = ""
+        } else if (route == SettingsRoute.FONTS && parentRoute != SettingsRoute.ROOT) {
+            route = parentRoute
+            parentRoute = SettingsRoute.ROOT
         } else if (route != SettingsRoute.ROOT) {
             route = SettingsRoute.ROOT
         }
@@ -112,13 +117,27 @@ fun SettingsRootHost(
                 tick = tick,
                 searchQuery = searchQuery,
                 onSearchChange = { searchQuery = it },
-                onNavigate = { route = it },
+                onNavigate = {
+                    parentRoute = SettingsRoute.ROOT
+                    route = it
+                },
                 onBack = onFinish,
             )
             SettingsRoute.APPEARANCE -> AppearanceSettingsScreen(
                 tick = tick,
+                onOpenFonts = {
+                    parentRoute = SettingsRoute.APPEARANCE
+                    route = SettingsRoute.FONTS
+                },
                 onBack = { route = SettingsRoute.ROOT },
                 onRequestReset = { resetTarget = SettingsRoute.APPEARANCE },
+            )
+            SettingsRoute.FONTS -> FontsSettingsScreen(
+                tick = tick,
+                onBack = {
+                    route = parentRoute
+                    parentRoute = SettingsRoute.ROOT
+                },
             )
             SettingsRoute.HOME -> HomeSettingsScreen(
                 tick = tick,
@@ -263,7 +282,7 @@ private fun SettingsHubScreen(
             SearchEntry("Theme mode", "dark light system appearance", SettingsRoute.APPEARANCE),
             SearchEntry("Wallpaper dynamic colors", "monet material you color", SettingsRoute.APPEARANCE),
             SearchEntry("Custom accent color", "palette violet blue emerald rose", SettingsRoute.APPEARANCE),
-            SearchEntry("Font & typography", "typeface ttf otf serif monospace sans condensed custom font", SettingsRoute.APPEARANCE),
+            SearchEntry("Fonts & typography", "google fonts typeface ttf otf serif monospace sans device custom font", SettingsRoute.FONTS),
             SearchEntry("Background transparency", "surface alpha scrim opacity", SettingsRoute.APPEARANCE),
             SearchEntry("Status bar visibility", "hide show top bar clock", SettingsRoute.APPEARANCE),
             SearchEntry("Animation speed", "fast slow duration scale", SettingsRoute.APPEARANCE),
@@ -465,6 +484,7 @@ private fun SettingsHubScreen(
             item(key = "hdr_style") { ExpressiveSectionHeader("Look & feel") }
             val lookRoutes = listOf(
                 Pair(SettingsRoute.APPEARANCE, R.drawable.ub_appearance),
+                Pair(SettingsRoute.FONTS, R.drawable.ub_fonts),
                 Pair(SettingsRoute.ICONS, R.drawable.ub_icons),
                 Pair(SettingsRoute.FOLDERS, R.drawable.ub_folders),
             )
@@ -625,6 +645,7 @@ private fun SettingsHubScreen(
 @Composable
 private fun AppearanceSettingsScreen(
     tick: Int,
+    onOpenFonts: () -> Unit,
     onBack: () -> Unit,
     onRequestReset: () -> Unit,
 ) {
@@ -634,32 +655,11 @@ private fun AppearanceSettingsScreen(
     var themeMode by remember(tick) { mutableStateOf(prefs.getString("ub_mode", "System") ?: "System") }
     var dynamicColor by remember(tick) { mutableStateOf(prefs.getBoolean("ub_dynamic_color", true)) }
     var accent by remember(tick) { mutableStateOf(prefs.getString("ub_accent", "Violet") ?: "Violet") }
-    var fontChoice by remember(tick) { mutableStateOf(Custom.fontChoice(context)) }
-    val hasCustomFont = remember(tick) { Custom.hasCustomFont(context) }
-    val customFontName = remember(tick) { Custom.customFontName(context) }
+    val activeFontName = remember(tick) { com.android.launcher3.Fonts.activeDisplayName(context) }
     var surfaceAlpha by remember(tick) { mutableIntStateOf(prefs.getInt("ub_surface_alpha", 100)) }
     var showStatusBar by remember(tick) { mutableStateOf(prefs.getBoolean("ub_status_bar", true)) }
     var animSpeed by remember(tick) { mutableIntStateOf(prefs.getInt("ub_anim_speed", 100)) }
     var reducedMotion by remember(tick) { mutableStateOf(prefs.getBoolean("ub_reduced_motion", false)) }
-
-    val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        Executors.UI_HELPER_EXECUTOR.execute {
-            val displayName = runCatching {
-                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                    if (c.moveToFirst()) c.getString(0) else null
-                }
-            }.getOrNull()
-            val ok = Custom.importCustomFont(context, uri, displayName)
-            Executors.MAIN_EXECUTOR.execute {
-                Toast.makeText(
-                    context,
-                    if (ok) "Custom font applied across Unbound" else "Couldn't load font — pick a valid .ttf or .otf file",
-                    Toast.LENGTH_SHORT,
-                ).show()
-            }
-        }
-    }
 
     CategoryScaffold("Appearance", onBack = onBack, onReset = onRequestReset) { padding ->
         LazyColumn(
@@ -754,54 +754,13 @@ private fun AppearanceSettingsScreen(
 
             item { ExpressiveSectionHeader("Typography") }
             item {
-                val fontShapes = ListItemDefaults.segmentedShapes(0, 2)
-                val fontChoices = if (hasCustomFont) Custom.FONT_OPTIONS + "Custom" else Custom.FONT_OPTIONS
-                Surface(
-                    shape = fontShapes.shape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 2.dp),
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text("Launcher font", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = if (fontChoice == "Custom" && !customFontName.isNullOrBlank()) {
-                                "Active across home screen, app drawer, folders, popups, widgets and settings ($customFontName)"
-                            } else {
-                                "Applies to home screen, app drawer, folders, popups, widgets and settings"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        ExpressiveOptionChips(
-                            options = fontChoices,
-                            selected = fontChoice,
-                            onSelect = { picked ->
-                                fontChoice = picked
-                                prefs.edit().putString("ub_font", picked).apply()
-                                Custom.clearFontCache()
-                                Custom.changed(context)
-                            },
-                        )
-                    }
-                }
-            }
-            item {
                 ExpressiveSettingsRow(
-                    title = "Import custom font",
-                    subtitle = if (hasCustomFont) {
-                        "Loaded: ${customFontName ?: "Custom font"} · Tap to replace (.ttf / .otf)"
-                    } else {
-                        "Choose any .ttf or .otf font file from your device"
-                    },
-                    index = 1,
-                    count = 2,
+                    title = "Launcher font",
+                    subtitle = "$activeFontName · Browse 1,900+ Google Fonts, device fonts, or import .ttf / .otf",
+                    index = 0,
+                    count = 1,
                     showChevron = true,
-                    onClick = {
-                        fontPicker.launch(arrayOf("font/*", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream", "*/*"))
-                    },
+                    onClick = onOpenFonts,
                 )
             }
 

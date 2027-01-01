@@ -80,6 +80,7 @@ class About : ComponentActivity() {
             ReleaseSection(
                 title = "Expanded customization",
                 blocks = listOf(
+                    ReleaseBlock(true, "Added a launcher-wide Fonts browser with 1,900+ live Google Fonts, device fonts, 26 offline fonts, and custom .ttf/.otf file or URL import across every screen."),
                     ReleaseBlock(true, "Added dock styling (background, opacity, corner radius, height, padding, and optional dock search pill), custom folder shapes, preview layouts, and folder grids."),
                     ReleaseBlock(true, "Added app drawer sorting (A–Z, Z–A, recently installed, most updated), background themes, backdrop blur, search bar styles, and opening animations."),
                     ReleaseBlock(true, "Added custom accent palettes, page indicator styles, icon spacing, automatic icon masking, pinch and two-finger gestures, reduced motion, per-category resets, and shareable customization presets."),
